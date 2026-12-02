@@ -139,7 +139,10 @@ class TaskExecutor(Executor):
         self.result_timeout = result_timeout
 
         self.spool = Path(spool_dir).resolve()
-        # Sorts by start time, and does not collide.
+        # The executor's directory: its start time, so the directories sort
+        # by it, then 8 random hex digits. Without them, two executors started
+        # in the same second (as in the tests) would get the same directory,
+        # and the second one's mkdir would fail.
         self.dir = self.spool / f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(4)}"
         for subdir in ("in", "out", "log"):
             (self.dir / subdir).mkdir(parents=True)
@@ -166,6 +169,11 @@ class TaskExecutor(Executor):
         with self._lock:
             if self._shutdown:
                 raise RuntimeError("cannot schedule new futures after shutdown")
+            # The call's task id: this executor's count of calls so far. HQBackend
+            # submits each call as the HQ array task with this id, so it must be
+            # a number. The 8 digits make the files in in/, out/ and log/ sort
+            # in submit order. It is taken under the lock, so two threads never
+            # get the same one.
             task_id = f"{self._seq:08d}"
             self._seq += 1
             (self.dir / "in" / f"{task_id}.pkl").write_bytes(
