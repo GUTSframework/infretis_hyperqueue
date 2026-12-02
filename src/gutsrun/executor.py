@@ -15,10 +15,11 @@ Differences:
   with the task's traceback (about 2 KiB of it; all of it is in the task's
   stderr log, which is kept), not with the call's own exception.
 
-Completion: a watcher thread asks the backend every `poll_interval` which
-tasks ended (under HQ, from its event stream), and reads the result file
-of each one that finished. Inputs and results of ended tasks are deleted
-(inode budget); the backend deletes the logs of tasks that finished.
+Completion: a watcher thread asks the backend every
+`poll_interval_seconds` which tasks ended (under HQ, from its event
+stream), and reads the result file of each one that finished. Inputs and
+results of ended tasks are deleted (inode budget); the backend deletes the
+logs of tasks that finished.
 
 Each executor has its own directory in the spool directory; those of
 earlier executors stay until someone deletes them:
@@ -54,6 +55,14 @@ from typing import Any, Protocol
 log = logging.getLogger(__name__)
 
 _SRC = str(Path(__file__).resolve().parent.parent)  # makes `gutsrun` importable in tasks
+
+# How long the watcher thread waits between two questions to the backend
+# about which tasks ended. It is also how long a finished call can wait
+# before its future is settled.
+POLL_INTERVAL_SECONDS = 0.02
+# How long to wait for the result file of a task that the backend reports
+# finished. On a shared file system the file can show up late on this node.
+RESULT_TIMEOUT_SECONDS = 60
 
 class TaskFailed(Exception):
     """The call raised, or the task process broke, or it was cancelled."""
@@ -119,24 +128,26 @@ class TaskExecutor(Executor):
     - `resource_dict`: default resources per call (cores, gpus, cwd, env);
       `submit(..., resource_dict=...)` overrides them for one call.
     - `python`: the interpreter tasks run with.
-    - `poll_interval`: seconds between asking the backend which tasks ended.
-    - `result_timeout`: seconds to wait for the result file of a task that
-      finished, in case the shared file system shows it late.
+    - `poll_interval_seconds`: time between asking the backend which tasks
+      ended.
+    - `result_timeout_seconds`: how long to wait for the result file of a
+      task that finished, in case the shared file system shows it late.
     """
 
     def __init__(self, backend: Backend, spool_dir: str | Path, *,
                  max_workers: int | None = None,
                  initializer: Callable[..., object] | None = None,
                  initargs: Iterable[Any] = (), resource_dict: dict[str, Any] | None = None,
-                 python: str = sys.executable, poll_interval: float = 0.02,
-                 result_timeout: float = 60.0) -> None:
+                 python: str = sys.executable,
+                 poll_interval_seconds: float = POLL_INTERVAL_SECONDS,
+                 result_timeout_seconds: float = RESULT_TIMEOUT_SECONDS) -> None:
         self.backend = backend
         self.max_workers = max_workers  # informational; the backend limits concurrency
         self.initializer, self.initargs = initializer, tuple(initargs)
         self.default_resources = Resources.from_dict(resource_dict, Resources())
         self.python = python
-        self.poll_interval = poll_interval
-        self.result_timeout = result_timeout
+        self.poll_interval_seconds = poll_interval_seconds
+        self.result_timeout_seconds = result_timeout_seconds
 
         self.spool = Path(spool_dir).resolve()
         # The executor's directory: its start time, so the directories sort
@@ -206,7 +217,7 @@ class TaskExecutor(Executor):
                 with self._lock:
                     if not self._pending:
                         break
-                time.sleep(self.poll_interval)
+                time.sleep(self.poll_interval_seconds)
         self._stop.set()
         self._watcher.join()
         with self._lock:
@@ -223,7 +234,7 @@ class TaskExecutor(Executor):
                 self._collect()
             except Exception:
                 log.exception("gutsrun watcher")
-            self._stop.wait(self.poll_interval)
+            self._stop.wait(self.poll_interval_seconds)
 
     def _collect(self) -> None:
         with self._lock:
@@ -242,7 +253,7 @@ class TaskExecutor(Executor):
                 with open(self.dir / "out" / f"{task_id}.pkl", "rb") as f:
                     value = pickle.load(f)
             except FileNotFoundError:
-                if now - since < self.result_timeout:
+                if now - since < self.result_timeout_seconds:
                     continue  # not visible here yet; try again
                 failed = TaskFailed(f"task {task_id}: finished without writing a result")
             except Exception as e:

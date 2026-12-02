@@ -124,7 +124,7 @@ def test_a_result_that_shows_late_is_still_read(tmp_path, caplog):
     """On a shared file system the result file may show up after the
     backend reports the task finished; the log says how late."""
     backend = Ends()
-    ex = TaskExecutor(backend, tmp_path / "spool", poll_interval=0.01)
+    ex = TaskExecutor(backend, tmp_path / "spool", poll_interval_seconds=0.01)
     try:
         fut = ex.submit(helpers.square, 3)
         backend.ended.append(("00000000", None))
@@ -141,7 +141,8 @@ def test_a_result_that_shows_late_is_still_read(tmp_path, caplog):
 
 def test_finished_without_a_result_fails(tmp_path):
     backend = Ends()
-    ex = TaskExecutor(backend, tmp_path / "spool", poll_interval=0.01, result_timeout=0.1)
+    ex = TaskExecutor(backend, tmp_path / "spool", poll_interval_seconds=0.01,
+                      result_timeout_seconds=0.1)
     try:
         fut = ex.submit(helpers.square, 3)
         backend.ended.append(("00000000", None))
