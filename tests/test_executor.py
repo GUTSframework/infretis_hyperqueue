@@ -3,6 +3,7 @@ fake backend."""
 
 import asyncio
 import functools
+import logging
 import os
 import pickle
 import time
@@ -123,6 +124,7 @@ class Ends:
 def test_a_result_that_shows_late_is_still_read(tmp_path, caplog):
     """On a shared file system the result file may show up after the
     backend reports the task finished; the log says how late."""
+    caplog.set_level(logging.INFO, logger="gutsrun.executor")
     backend = Ends()
     ex = TaskExecutor(backend, tmp_path / "spool", poll_interval_seconds=0.01)
     try:
