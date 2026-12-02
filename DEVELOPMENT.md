@@ -136,7 +136,7 @@ sequenceDiagram
         X->>R: the future's result
         R->>R: treat_output: path files, infretis_data.txt,<br/>restart.toml last
         R->>X: submit the next move
-    else the move raises
+    else the move raises (or its input does not load)
         T->>H: end of the traceback in $HQ_ERROR_FILENAME, exit 1
         H->>X: task-failed with that text, in hq journal stream
         X->>R: the future fails: TaskFailed
@@ -216,9 +216,11 @@ fut = ex.submit(fn, arg, resource_dict={"cores": 4, "cwd": "...", "env": {...}})
   executor then reads `out/<task_id>.pkl`, retrying for up to 60 s in case the
   shared file system shows it late. Inputs and results of ended tasks are
   deleted.
-- **Errors:** a call that raises (or whose value does not pickle) makes
-  the task write its traceback to stderr, and its last ~1,900 characters
-  to `$HQ_ERROR_FILENAME` (with `--task-dir`), and exit 1. HQ reports that
+- **Errors:** when a task fails, it writes its traceback to stderr and
+  the last ~1,900 characters to `$HQ_ERROR_FILENAME` (with `--task-dir`),
+  and exits 1. A task fails when its input does not load (e.g. a module
+  of the call is missing on the node), the call raises, its value does
+  not pickle, or the result cannot be written. HQ reports that
   text in the `task-failed` event, and the future fails with
   `TaskFailed("task <task_id>: <traceback>")`, naming the stderr log. The
   caller gets a message, not the call's own exception: nothing in infretis
