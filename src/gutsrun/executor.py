@@ -23,13 +23,14 @@ of each one that finished. Inputs and results of ended tasks are deleted
 Each executor has its own directory in the spool directory; those of
 earlier executors stay until someone deletes them:
 
-    <spool>/<executor>/in/<tid>.pkl    the call: sys.path, then (fn, args,
-                                       kwargs, initializer, initargs)
-    <spool>/<executor>/out/<tid>.pkl   the value of a call that returned
-    <spool>/<executor>/log/<tid>.<instance>.{out,err}   kept for failed and
-                                       cancelled tasks (the instance goes up
-                                       when HQ reruns a task after its
-                                       worker crashed)
+    <spool>/<executor>/in/<task_id>.pkl    the call: sys.path, then (fn,
+                                           args, kwargs, initializer, initargs)
+    <spool>/<executor>/out/<task_id>.pkl   the value of a call that returned
+    <spool>/<executor>/log/<task_id>.<instance>.{out,err}
+                                           kept for failed and cancelled
+                                           tasks (the instance goes up when
+                                           HQ reruns a task after its worker
+                                           crashed)
 
 Files are written plainly. A task reads its input after the executor has
 closed it, and the executor reads a result only once the backend reports
@@ -91,14 +92,15 @@ class Backend(Protocol):
     sees the call or the result, which travel through the spool directory.
     `gutsrun.hq.HQBackend` is the one in use; tests use fakes."""
 
-    def submit(self, tid: str, argv: list[str], res: Resources, stdout: str, stderr: str) -> None:
+    def submit(self, task_id: str, argv: list[str], res: Resources, stdout: str,
+               stderr: str) -> None:
         """Start (or queue) a task. `stdout`/`stderr` contain `{instance}`.
         The task process finds a file to write its error to in
         $HQ_ERROR_FILENAME. Logs of tasks that finish are deleted."""
 
     def poll(self) -> list[tuple[str, str | None]]:
-        """Tasks that ended since the last call: (tid, None) for a clean
-        exit, (tid, message) for a failure, with the error the task wrote
+        """Tasks that ended since the last call: (task_id, None) for a clean
+        exit, (task_id, message) for a failure, with the error the task wrote
         if it wrote one."""
         ...
 
@@ -145,7 +147,7 @@ class TaskExecutor(Executor):
 
         self._lock = threading.Lock()  # guards _pending, _seq and backend calls
         self._pending: dict[str, Future[Any]] = {}
-        self._finished: dict[str, float] = {}  # tid -> when; its result is not readable yet
+        self._finished: dict[str, float] = {}  # task_id -> when; its result is not readable yet
         self._seq = 0
         self._shutdown = False
         self._stop = threading.Event()
@@ -163,20 +165,20 @@ class TaskExecutor(Executor):
         with self._lock:
             if self._shutdown:
                 raise RuntimeError("cannot schedule new futures after shutdown")
-            tid = f"{self._seq:08d}"
+            task_id = f"{self._seq:08d}"
             self._seq += 1
-            (self.dir / "in" / f"{tid}.pkl").write_bytes(
+            (self.dir / "in" / f"{task_id}.pkl").write_bytes(
                 pickle.dumps(sys.path)
                 + pickle.dumps((fn, args, kwargs, self.initializer, self.initargs)))
             future: Future[T] = Future()
             future.set_running_or_notify_cancel()  # it runs as soon as the backend starts it
-            self._pending[tid] = future
-            argv = [self.python, "-m", "gutsrun.task", str(self.dir), tid]
-            log_base = str(self.dir / "log" / f"{tid}.{{instance}}")
+            self._pending[task_id] = future
+            argv = [self.python, "-m", "gutsrun.task", str(self.dir), task_id]
+            log_base = str(self.dir / "log" / f"{task_id}.{{instance}}")
             try:
-                self.backend.submit(tid, argv, res, log_base + ".out", log_base + ".err")
+                self.backend.submit(task_id, argv, res, log_base + ".out", log_base + ".err")
             except BaseException:
-                del self._pending[tid]
+                del self._pending[task_id]
                 raise
         return future
 
@@ -218,35 +220,36 @@ class TaskExecutor(Executor):
         with self._lock:
             ended = self.backend.poll()
         now = time.monotonic()
-        for tid, error in ended:
+        for task_id, error in ended:
             if error is None:
-                self._finished[tid] = now
+                self._finished[task_id] = now
             else:
-                stderr = self.dir / "log" / f"{tid}.*.err"
-                self._deliver(tid, TaskFailed(f"task {tid}: {error}\n(stderr: {stderr})"), None)
-        for tid, since in list(self._finished.items()):
+                stderr = self.dir / "log" / f"{task_id}.*.err"
+                failed = TaskFailed(f"task {task_id}: {error}\n(stderr: {stderr})")
+                self._deliver(task_id, failed, None)
+        for task_id, since in list(self._finished.items()):
             failed, value = None, None
             try:
-                with open(self.dir / "out" / f"{tid}.pkl", "rb") as f:
+                with open(self.dir / "out" / f"{task_id}.pkl", "rb") as f:
                     value = pickle.load(f)
             except FileNotFoundError:
                 if now - since < self.result_timeout:
                     continue  # not visible here yet; try again
-                failed = TaskFailed(f"task {tid}: finished without writing a result")
+                failed = TaskFailed(f"task {task_id}: finished without writing a result")
             except Exception as e:
-                failed = TaskFailed(f"task {tid}: unreadable result: {e!r}")
-            del self._finished[tid]
+                failed = TaskFailed(f"task {task_id}: unreadable result: {e!r}")
+            del self._finished[task_id]
             if failed is None and now > since:  # not visible at the first read
-                log.info(f"task {tid}: result visible {now - since:.2f} s after it finished")
-            self._deliver(tid, failed, value)
+                log.info(f"task {task_id}: result visible {now - since:.2f} s after it finished")
+            self._deliver(task_id, failed, value)
 
-    def _deliver(self, tid: str, failed: TaskFailed | None, value: Any) -> None:
+    def _deliver(self, task_id: str, failed: TaskFailed | None, value: Any) -> None:
         """Delete the task's files and settle its future, with `failed` if
         set, else with `value`."""
-        (self.dir / "in" / f"{tid}.pkl").unlink(missing_ok=True)
-        (self.dir / "out" / f"{tid}.pkl").unlink(missing_ok=True)
+        (self.dir / "in" / f"{task_id}.pkl").unlink(missing_ok=True)
+        (self.dir / "out" / f"{task_id}.pkl").unlink(missing_ok=True)
         with self._lock:
-            fut = self._pending.pop(tid, None)
+            fut = self._pending.pop(task_id, None)
         if fut is not None:
             if failed is not None:
                 fut.set_exception(failed)

@@ -259,8 +259,8 @@ class HQBackend:
     through the `hq` CLI: the executor's backend (`gutsrun.executor.Backend`).
 
     - One open HQ job per backend; each executor task is the task of that
-      job whose id is the executor's task id as a number (`--array <tid>`),
-      so tids must be numbers. HQ refuses a second task with the same id.
+      job whose id is the executor's task id as a number (`--array <task_id>`),
+      so task ids must be numbers. HQ refuses a second task with the same id.
     - Completion comes from one `hq journal stream`, which prints an event
       per line, starting with every event since the server started. If it
       ends while the backend is open, the tasks in flight fail.
@@ -293,7 +293,8 @@ class HQBackend:
         self.gpu_resource = gpu_resource
         self.time_request = time_request
         self.job = int(self._run(["job", "open"]))
-        self._live: dict[int, str] = {}  # HQ task id -> tid, until reported ended
+        # HQ's task id -> the executor's task id, until the task is reported ended.
+        self._live: dict[int, str] = {}
         self._ended: queue.SimpleQueue[tuple[int, str | None]] = queue.SimpleQueue()
         self._closing = False
         self._stream = subprocess.Popen([*self.hq_argv, "journal", "stream"],
@@ -311,9 +312,9 @@ class HQBackend:
             raise HQError(f"hq {' '.join(command)}: {done.stderr.strip()}")
         return done.stdout.strip()
 
-    def submit(self, tid: str, argv: list[str], res: Resources, stdout: str,
+    def submit(self, task_id: str, argv: list[str], res: Resources, stdout: str,
                stderr: str) -> None:
-        args = ["--job", str(self.job), "--array", str(int(tid)),
+        args = ["--job", str(self.job), "--array", str(int(task_id)),
                 "--cpus", str(res.cores), "--task-dir",
                 "--stdout", stdout.format(instance="%{INSTANCE_ID}") + ":rm-if-finished",
                 "--stderr", stderr.format(instance="%{INSTANCE_ID}") + ":rm-if-finished"]
@@ -325,28 +326,28 @@ class HQBackend:
             args += ["--env", f"{name}={value}"]
         if self.time_request:
             args += ["--time-request", self.time_request]
-        self._live[int(tid)] = tid
+        self._live[int(task_id)] = task_id
         try:
             self._run(["submit"], *args, "--", *argv)
         except BaseException:
-            del self._live[int(tid)]
+            del self._live[int(task_id)]
             raise
 
     def poll(self) -> list[tuple[str, str | None]]:
-        """Returns the tasks that ended since the last call, as (tid, None)
-        or (tid, error); see `gutsrun.executor.Backend.poll`.
+        """Returns the tasks that ended since the last call, as (task_id, None)
+        or (task_id, error); see `gutsrun.executor.Backend.poll`.
 
         The reader thread puts every end it sees on `_ended`; this takes
-        them off and turns HQ's task id back into the executor's tid. A
+        them off and turns HQ's task id back into the executor's task id. A
         task's end is reported once: a second one (e.g. a lost event stream
         after a task already failed) finds the task gone from `_live` and is
         dropped."""
         ended: list[tuple[str, str | None]] = []
         while not self._ended.empty():
-            task, error = self._ended.get()
-            tid = self._live.pop(task, None)
-            if tid is not None:
-                ended.append((tid, error))
+            hq_task_id, error = self._ended.get()
+            task_id = self._live.pop(hq_task_id, None)
+            if task_id is not None:
+                ended.append((task_id, error))
         return ended
 
     def close(self, reason: str = "executor shut down") -> None:
@@ -368,7 +369,7 @@ class HQBackend:
         self._reader.join(timeout=EVENT_READER_STOP_TIMEOUT_SECONDS)
 
     def _read_events(self) -> None:
-        """Turns the job's task events into (task, None | error) on `_ended`.
+        """Turns the job's task events into (hq_task_id, None | error) on `_ended`.
         If the stream ends while the backend is open, or has a line this
         cannot read, every task in flight fails: an end it missed would
         leave its task waiting forever. The run stops, and its next start
@@ -397,8 +398,8 @@ class HQBackend:
             self._stream.terminate()
             self._stream.wait()
         if not self._closing:
-            for task in list(self._live):
-                self._ended.put((task, failure))
+            for hq_task_id in list(self._live):
+                self._ended.put((hq_task_id, failure))
 
     def _put_task_ends(self, line: str) -> None:
         """Puts the ends of this job's tasks that one line of the event
@@ -406,12 +407,12 @@ class HQBackend:
         expected."""
         event: dict[str, Any] = json.loads(line)["event"]
         if event.get("type") in TASK_END_TYPES:
-            for task, error in self._task_ends(cast(TaskEndEvent, event)):
-                self._ended.put((task, error))
+            for hq_task_id, error in self._task_ends(cast(TaskEndEvent, event)):
+                self._ended.put((hq_task_id, error))
 
     def _task_ends(self, event: TaskEndEvent) -> list[tuple[int, str | None]]:
-        """Returns the tasks of this job that `event` ends: (task, None) for
-        a finished one, (task, error) for a failed or cancelled one; [] if
+        """Returns the tasks of this job that `event` ends: (hq_task_id, None)
+        for a finished one, (hq_task_id, error) for a failed or cancelled one; [] if
         it ends none of them."""
         if event["type"] == "task-canceled":
             return [(task["job_task_id"], "cancelled") for task in event["tasks"]

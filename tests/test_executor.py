@@ -109,7 +109,7 @@ class Ends:
     def __init__(self) -> None:
         self.ended: list[tuple[str, str | None]] = []
 
-    def submit(self, tid, argv, res, stdout, stderr) -> None:
+    def submit(self, task_id, argv, res, stdout, stderr) -> None:
         pass
 
     def poll(self) -> list[tuple[str, str | None]]:

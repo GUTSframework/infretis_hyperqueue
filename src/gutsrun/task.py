@@ -1,7 +1,7 @@
-"""Run one task: `python -m gutsrun.task <executor-dir> <tid>`.
+"""Run one task: `python -m gutsrun.task <executor-dir> <task_id>`.
 
-Loads `in/<tid>.pkl`, runs the initializer and then the call, and writes
-its value to `out/<tid>.pkl`, exit 0. If the call raises, or its value does
+Loads `in/<task_id>.pkl`, runs the initializer and then the call, and writes
+its value to `out/<task_id>.pkl`, exit 0. If the call raises, or its value does
 not pickle, the task writes the traceback to stderr and its end to the file
 named in HQ_ERROR_FILENAME (HQ reports that as the task's error), and
 exits 1.
@@ -32,8 +32,8 @@ def _fail(text: str) -> int:
 def main(argv: list[str]) -> int:
     # Also where SIGINT was ignored by whoever started the worker.
     signal.signal(signal.SIGINT, signal.default_int_handler)
-    task_dir, tid = Path(argv[0]), argv[1]
-    with open(task_dir / "in" / f"{tid}.pkl", "rb") as f:
+    task_dir, task_id = Path(argv[0]), argv[1]
+    with open(task_dir / "in" / f"{task_id}.pkl", "rb") as f:
         # Like multiprocessing's spawn: the caller's sys.path first, so the
         # call's modules unpickle the same way they would in the caller.
         for p in reversed(pickle.load(f)):
@@ -50,7 +50,7 @@ def main(argv: list[str]) -> int:
         import traceback  # only on errors: ~15 ms of every task's start-up
 
         return _fail(traceback.format_exc())
-    (task_dir / "out" / f"{tid}.pkl").write_bytes(data)
+    (task_dir / "out" / f"{task_id}.pkl").write_bytes(data)
     return 0
 
 

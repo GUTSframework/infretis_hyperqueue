@@ -124,15 +124,15 @@ sequenceDiagram
 
     R->>R: REPEX_state.pick: ensemble, path, random stream
     R->>X: submit(partial(run_md, md_items))
-    X->>S: in/{tid}.pkl: sys.path and the call
-    X->>H: hq submit --job {link's job} --array {tid}:<br/>python -m gutsrun.task {dir} {tid}
+    X->>S: in/{task_id}.pkl: sys.path and the call
+    X->>H: hq submit --job {link's job} --array {task_id}:<br/>python -m gutsrun.task {dir} {task_id}
     H->>T: starts it on a worker, with its cores
-    T->>S: read in/{tid}.pkl
+    T->>S: read in/{task_id}.pkl
     T->>T: worker_initializer: build the engines<br/>run_md: logs to worker{pin}.log, runs lmp or gmx
     alt the move returns
-        T->>S: out/{tid}.pkl
+        T->>S: out/{task_id}.pkl
         H->>X: task-finished, in hq journal stream
-        X->>S: read out/{tid}.pkl
+        X->>S: read out/{task_id}.pkl
         X->>R: the future's result
         R->>R: treat_output: path files, infretis_data.txt,<br/>restart.toml last
         R->>X: submit the next move
@@ -193,7 +193,7 @@ fut = ex.submit(fn, arg, resource_dict={"cores": 4, "cwd": "...", "env": {...}})
 
 - **Spool directory**, one subdirectory per executor (layout in
   `executor.py`'s docstring): `in/` holds the pickled calls, `out/` the
-  results (`<tid>.pkl`), `log/` stdout/stderr (`<tid>.<instance>.{out,err}`;
+  results (`<task_id>.pkl`), `log/` stdout/stderr (`<task_id>.<instance>.{out,err}`;
   HQ deletes them when the task finishes, `:rm-if-finished`, and keeps
   those of failed and cancelled tasks). Files are written plainly: each
   is read only after its writer closed it. Older executors' directories
@@ -202,7 +202,7 @@ fut = ex.submit(fn, arg, resource_dict={"cores": 4, "cwd": "...", "env": {...}})
   launcher's own server lives as long as the launcher.
 - **HQ through its CLI only.** `HQBackend` opens one HQ job (`hq job
   open`) and submits each call as the task of that job whose id is the
-  executor's task id (`hq submit --job J --array <tid>`): a program task
+  executor's task id (`hq submit --job J --array <task_id>`): a program task
   carrying two paths (payload rule), which needs no HQ Python package. One
   `hq journal stream` reports when tasks end, starting with every event
   since the server started; if it ends while the executor runs, the moves
@@ -213,14 +213,14 @@ fut = ex.submit(fn, arg, resource_dict={"cores": 4, "cwd": "...", "env": {...}})
   task after a worker crash (up to HQ's default limit); the rerun gets a
   new instance number.
 - **Completion** from the backend (under HQ, `task-finished` events): the
-  executor then reads `out/<tid>.pkl`, retrying for up to 60 s in case the
+  executor then reads `out/<task_id>.pkl`, retrying for up to 60 s in case the
   shared file system shows it late. Inputs and results of ended tasks are
   deleted.
 - **Errors:** a call that raises (or whose value does not pickle) makes
   the task write its traceback to stderr, and its last ~1,900 characters
   to `$HQ_ERROR_FILENAME` (with `--task-dir`), and exit 1. HQ reports that
   text in the `task-failed` event, and the future fails with
-  `TaskFailed("task <tid>: <traceback>")`, naming the stderr log. The
+  `TaskFailed("task <task_id>: <traceback>")`, naming the stderr log. The
   caller gets a message, not the call's own exception: nothing in infretis
   or gutsrun depends on the type.
 - **`--time-request`** (`HQBackend(time_request=...)`, off by default): a
