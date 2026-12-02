@@ -49,14 +49,11 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import Executor, Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol
 
 log = logging.getLogger(__name__)
 
 _SRC = str(Path(__file__).resolve().parent.parent)  # makes `gutsrun` importable in tasks
-
-T = TypeVar("T")
-
 
 class TaskFailed(Exception):
     """The call raised, or the task process broke, or it was cancelled."""
@@ -156,10 +153,12 @@ class TaskExecutor(Executor):
 
     # --- Executor API -------------------------------------------------------
 
-    def submit(self, fn: Callable[..., T], /, *args: Any,
-               resource_dict: dict[str, Any] | None = None, **kwargs: Any) -> Future[T]:
+    def submit[Result](self, fn: Callable[..., Result], /, *args: Any,
+                       resource_dict: dict[str, Any] | None = None,
+                       **kwargs: Any) -> Future[Result]:
         """Run `fn(*args, **kwargs)` as a task; `resource_dict` overrides
-        the executor's default resources for this call."""
+        the executor's default resources for this call. Returns a Future of
+        what `fn` returns (`Result`)."""
         res = Resources.from_dict(resource_dict, self.default_resources)
         res.env = {**res.env, "PYTHONPATH": _pythonpath(res.env.get("PYTHONPATH"))}
         with self._lock:
@@ -170,7 +169,7 @@ class TaskExecutor(Executor):
             (self.dir / "in" / f"{task_id}.pkl").write_bytes(
                 pickle.dumps(sys.path)
                 + pickle.dumps((fn, args, kwargs, self.initializer, self.initargs)))
-            future: Future[T] = Future()
+            future: Future[Result] = Future()
             future.set_running_or_notify_cancel()  # it runs as soon as the backend starts it
             self._pending[task_id] = future
             argv = [self.python, "-m", "gutsrun.task", str(self.dir), task_id]
