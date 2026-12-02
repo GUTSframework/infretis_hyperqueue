@@ -266,7 +266,10 @@ all of the node's cores), `-ntmpi` × `-ntomp` equal to
 `--cores-per-task`, and the same `-ntomp` in every command; a `wmdrun`
 that fails it is refused, not rewritten. Each move's `OMP_NUM_THREADS` is set to
 `-ntomp`, so `-ntmpi 2 -ntomp 4` runs a move as two thread-MPI ranks of
-four threads each. At start it refuses an infretis that pip
+four threads each. At start, it waits up to a minute for an HQ worker
+with `--cores-per-task` CPUs and `--gpus-per-task` GPUs, and exits if
+none connects: HQ would hold every move until the walltime. It also
+refuses an infretis that pip
 installed from another commit than the pin (one installed from a local
 directory records no commit, and only gets a warning). The fork's other
 fixes (atomic `restart.toml`, no busy spin in the parent, restarts from

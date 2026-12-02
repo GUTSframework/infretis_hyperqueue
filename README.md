@@ -123,6 +123,13 @@ The simulation itself (steps, workers, engines) stays in `infretis.toml`.
 it came from: `--time`, `gutsrun.toml`, or the site's `max_walltime`.
 More nodes only help if infretis has more `workers` than one node's cores
 hold (`workers` × `cores_per_task` > the site's `cores_per_node`).
+If no node of a link has `cores_per_task` cores and `gpus_per_task`
+GPUs, the link stops after about a minute, with the reason in
+`.gutsrun/link<n>-<job>.out`, instead of idling until its walltime. For
+GROMACS, every `wmdrun` command must give `-ntmpi` and `-ntomp`, whose
+product is `cores_per_task`, and no pinning flags (`-pin on`,
+`-pinoffset`, `-pinstride`): HQ places the moves. The launcher refuses
+any other `wmdrun`.
 `time_request` keeps HQ from starting a move that its link would cut off
 at the walltime; the move waits for the next link instead. Set it to about
 your longest move plus `margin`. `hq task explain <job> <task>` (with
