@@ -259,8 +259,8 @@ stop their MD program on SIGTERM, infretis stops gracefully on
 SIGTERM/SIGINT (after the result it is recording, `restart.toml` last),
 and a refused setup (a finished run included) says why on stderr. The
 launcher adds a check of `wmdrun`: no pinning flags (HQ places the
-tasks), `-ntmpi` × `-ntomp` equal to `--cores-per-task` (`-ntmpi` is 1 if
-not given), and the same `-ntomp` in every command; a `wmdrun` that fails
+tasks), `-ntmpi` and `-ntomp` both or neither, `-ntmpi` × `-ntomp` equal
+to `--cores-per-task`, and the same `-ntomp` in every command; a `wmdrun` that fails
 it is refused, not rewritten. Each move's `OMP_NUM_THREADS` is set to
 `-ntomp`, so `-ntmpi 2 -ntomp 4` runs a move as two thread-MPI ranks of
 four threads each. At start it refuses an infretis that pip

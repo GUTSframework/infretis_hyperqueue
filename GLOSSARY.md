@@ -39,7 +39,7 @@ they fit together is at the end.
 - **Pin**: an infretis worker's index, 0 to `workers - 1`. Moves log to
   `worker{pin}.log`, and `wmdrun` has one entry per pin.
 - **`wmdrun`**: infretis's list of MD run commands, one per pin (e.g.
-  `gmx mdrun -ntomp 2`). GROMACS uses it; LAMMPS ignores the values.
+  `gmx mdrun -ntmpi 1 -ntomp 2`). GROMACS uses it; LAMMPS ignores the values.
 - **`restart.toml`**: infretis's record of the run: the step reached,
   the current paths, the moves in flight. The only state that crosses
   from one link to the next.

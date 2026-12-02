@@ -78,14 +78,14 @@ def test_check_wmdrun():
     for flag, shown in [("-pin on", "-pin on"), ("-pin auto", "-pin auto"),
                         ("-pinoffset 4", "-pinoffset"), ("-pinstride 1", "-pinstride")]:
         with pytest.raises(SystemExit, match=f"wmdrun has {shown} in"):
-            check_wmdrun([f"gmx mdrun -ntomp 2 {flag}"], 2)
-    check_wmdrun(["gmx mdrun -ntomp 2 -pin off"], 2)  # does not pin
+            check_wmdrun([f"gmx mdrun -ntomp 2 -ntmpi 1 {flag}"], 2)
+    check_wmdrun(["gmx mdrun -ntomp 2 -ntmpi 1 -pin off"], 2)  # does not pin
     with pytest.raises(SystemExit, match="-ntmpi 1 × -ntomp 2 in .* --cores-per-task is 4"):
         check_wmdrun(["gmx mdrun -ntomp 2 -ntmpi 1"], 4)
-    with pytest.raises(SystemExit, match="-ntmpi 1 × -ntomp 2 in .* --cores-per-task is 4"):
-        check_wmdrun(["gmx mdrun -ntomp 2"], 4)  # -ntmpi 1 if not given
-    check_wmdrun(["gmx_pin mdrun -ntomp 2 -deffnm x-pin"], 2)  # not flags
-    check_wmdrun(["gmx mdrun -deffnm x-ntomp 4 -ntomp 2"], 2)  # the first is no flag
+    with pytest.raises(SystemExit, match="-ntomp 2 but no -ntmpi in .* add -ntmpi 1"):
+        check_wmdrun(["gmx mdrun -ntomp 2"], 2)  # GROMACS would pick the ranks
+    check_wmdrun(["gmx_pin mdrun -ntomp 2 -ntmpi 1 -deffnm x-pin"], 2)  # not flags
+    check_wmdrun(["gmx mdrun -deffnm x-ntomp 4 -ntomp 2 -ntmpi 1"], 2)  # the first is no flag
 
 
 def test_check_wmdrun_thread_mpi():

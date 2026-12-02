@@ -152,9 +152,10 @@ def check_gpus(hq_bin: str, server_dir: str, gpus: int,
 
 def check_wmdrun(wmdrun: list[object], cores: int) -> int | None:
     """Exit if a GROMACS command in `wmdrun` cannot run as an HQ task as it
-    is: with pinning flags, or with -ntmpi × -ntomp other than the task's
-    cores (-ntmpi is 1 if not given). Returns the commands' -ntomp, which
-    each move's OMP_NUM_THREADS must equal, or None if none gives -ntomp."""
+    is: with pinning flags, with only one of -ntmpi and -ntomp, or with
+    -ntmpi × -ntomp other than the task's cores. Returns the commands'
+    -ntomp, which each move's OMP_NUM_THREADS must equal, or None if none
+    gives -ntomp."""
     # GROMACS's pinning flags: "-pin on" or "-pin auto" (with any spaces
     # between), "-pinoffset" or "-pinstride". "-pin off" is allowed.
     # (?<!\S) and (?!\S) match only before and after a whole word: the flag
@@ -175,15 +176,20 @@ def check_wmdrun(wmdrun: list[object], cores: int) -> int | None:
             sys.exit(f"wmdrun has {m.group()} in {cmd!r}: under HQ, use -pin off "
                      "and no -pinoffset or -pinstride; HQ places the tasks, and "
                      "fixed offsets would put moves on the same cores")
-        ranks = int(m.group(1)) if (m := re.search(ntmpi, cmd)) else 1
-        if not (m := re.search(ntomp, cmd)):
-            if ranks > 1:
-                sys.exit(f"wmdrun has -ntmpi {ranks} but no -ntomp in {cmd!r}: each "
+        ranks = re.search(ntmpi, cmd)
+        per_rank = re.search(ntomp, cmd)
+        if per_rank is None:
+            if ranks is not None:
+                sys.exit(f"wmdrun has {ranks.group()} but no -ntomp in {cmd!r}: each "
                          "rank would start as many threads as the task has cores")
             continue
-        threads.add(int(m.group(1)))
-        if ranks * int(m.group(1)) != cores:
-            sys.exit(f"wmdrun has -ntmpi {ranks} × -ntomp {m.group(1)} in {cmd!r}, "
+        if ranks is None:
+            sys.exit(f"wmdrun has {per_rank.group()} but no -ntmpi in {cmd!r}: GROMACS "
+                     "would choose the number of thread-MPI ranks itself; add -ntmpi 1 "
+                     "(or the number of ranks you want)")
+        threads.add(int(per_rank.group(1)))
+        if int(ranks.group(1)) * int(per_rank.group(1)) != cores:
+            sys.exit(f"wmdrun has {ranks.group()} × {per_rank.group()} in {cmd!r}, "
                      f"but --cores-per-task is {cores}: they must be equal")
     if len(threads) > 1:
         sys.exit(f"wmdrun's commands have different -ntomp ({sorted(threads)}): every "
