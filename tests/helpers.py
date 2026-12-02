@@ -57,3 +57,15 @@ def long_traceback(msg: str) -> None:
         raise RuntimeError("x" * 3000)
     except RuntimeError as e:
         raise ValueError(msg) from e
+
+
+def fail_to_load() -> None:
+    raise ModuleNotFoundError("No module named 'only_on_the_login_node'")
+
+
+class LoadsOnlyInTheCaller:
+    """Pickles in the caller; unpickling it in a task raises, as a module of
+    the call that is missing on the task's node would."""
+
+    def __reduce__(self) -> tuple[Any, tuple[()]]:
+        return (fail_to_load, ())

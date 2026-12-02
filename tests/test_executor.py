@@ -43,6 +43,23 @@ def test_exception_reaches_future(make_executor):
     assert "ValueError: bad move" in (ex.dir / "log" / "00000000.0.err").read_text()
 
 
+def test_input_that_does_not_load_reports_why(make_executor):
+    """A call whose input fails to unpickle in the task (e.g. a module
+    missing on the node) fails with the reason, not just an exit code."""
+    ex = make_executor()
+    fut = ex.submit(helpers.square, helpers.LoadsOnlyInTheCaller())
+    with pytest.raises(TaskFailed, match="No module named 'only_on_the_login_node'"):
+        fut.result(timeout=60)
+
+
+def test_result_that_cannot_be_written_reports_why(make_executor):
+    ex = make_executor()
+    (ex.dir / "out").rmdir()
+    fut = ex.submit(helpers.square, 3)
+    with pytest.raises(TaskFailed, match="FileNotFoundError"):
+        fut.result(timeout=60)
+
+
 def test_long_traceback_keeps_its_end(make_executor):
     ex = make_executor()
     with pytest.raises(TaskFailed, match="ValueError: the end") as info:
