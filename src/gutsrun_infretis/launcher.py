@@ -21,9 +21,10 @@ says why when it refuses to start. What the launcher adds, for this run
 only:
 
 - A `wmdrun` with `-pin on|auto`/`-pinoffset`/`-pinstride` is refused
-  (HQ places tasks, so fixed offsets would put moves on the same cores),
-  and so is one whose `-ntmpi` × `-ntomp` differs from --cores-per-task
-  (`-ntmpi` is 1 if not given). Each move's OMP_NUM_THREADS is set to
+  (HQ places tasks, so fixed offsets would put moves on the same cores).
+  So is a GROMACS command without both `-ntmpi` and `-ntomp` (GROMACS
+  would size the missing one from all of the node's cores), or whose
+  `-ntmpi` × `-ntomp` differs from --cores-per-task. Each move's OMP_NUM_THREADS is set to
   `-ntomp`: HQ would set it to the task's cores, and GROMACS aborts when it
   differs from `-ntomp`. So `-ntmpi 2 -ntomp 4` runs a move as two
   thread-MPI ranks of four threads each, on 8 cores.
@@ -31,8 +32,9 @@ only:
   move unless it has that much time left. Off by default; set it to about
   the longest move plus the chain's SIGTERM margin.
 - `--gpus-per-task` gives each move that many of a worker's NVIDIA GPUs
-  (HQ sets CUDA_VISIBLE_DEVICES). The launcher exits if no worker with
-  that many connects within a minute: no move would ever start.
+  (HQ sets CUDA_VISIBLE_DEVICES).
+- The launcher exits if no HQ worker with --cores-per-task CPUs and
+  --gpus-per-task GPUs connects within a minute: no move would ever start.
 - Once infretis's scheduler has returned, stop signals are ignored, so a
   second one cannot cut the shutdown short (exit -15, which a chain reads
   as a failure). A signal before the scheduler runs ends the launcher the
