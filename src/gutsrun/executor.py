@@ -278,5 +278,14 @@ class TaskExecutor(Executor):
 
 
 def _pythonpath(existing: str | None) -> str:
+    """Returns the PYTHONPATH for a task. A task's environment is its HQ
+    worker's, plus the task's `Resources.env`; it is not this process's.
+
+    The parts, in order:
+    - gutsrun's source directory (`_SRC`). A task runs `python -m
+      gutsrun.task`, which has to import gutsrun before it can read the
+      caller's sys.path from its input file.
+    - `existing`: the PYTHONPATH in the task's `Resources.env`, if any.
+    - this process's PYTHONPATH, so the task sees what the caller sees."""
     parts = [_SRC] + ([existing] if existing else []) + [os.environ.get("PYTHONPATH", "")]
-    return os.pathsep.join(p for p in parts if p)
+    return os.pathsep.join(part for part in parts if part)
