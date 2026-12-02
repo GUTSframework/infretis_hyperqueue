@@ -22,6 +22,7 @@ pytestmark = pytest.mark.hq
 
 from conftest import wait_for  # noqa: E402
 
+from gutsrun import hq  # noqa: E402
 from gutsrun_infretis.launcher import (  # noqa: E402
     EXIT_DONE,
     EXIT_REFUSED,
@@ -107,6 +108,27 @@ def test_check_gpus(hq_cluster):
     check_gpus(hq_cluster.hq, str(hq_cluster.dir), 2, wait=0)
     with pytest.raises(SystemExit, match=r"\[0, 2\]"):
         check_gpus(hq_cluster.hq, str(hq_cluster.dir), 3, wait=0)
+
+
+def fake_hq(tmp_path, body: str) -> str:
+    """Returns the path of a shell script that stands in for `hq`."""
+    script = tmp_path / "hq"
+    script.write_text(f"#!/bin/sh\n{body}\n")
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_check_gpus_no_worker(tmp_path):
+    """No worker connected is not the same as too few GPUs."""
+    with pytest.raises(SystemExit, match="no HQ worker connected within 0 s"):
+        check_gpus(fake_hq(tmp_path, "echo '[]'"), str(tmp_path), 1, wait=0)
+
+
+def test_worker_list_that_hangs(tmp_path, monkeypatch):
+    """A `hq worker list` that never answers raises, instead of hanging."""
+    monkeypatch.setattr(hq, "WORKER_LIST_TIMEOUT_SECONDS", 0.2)
+    with pytest.raises(hq.HQError, match="no answer within 0.2 s"):
+        hq.count_gpus_per_worker(fake_hq(tmp_path, "exec sleep 10"), tmp_path)
 
 
 def test_infretis_from_another_commit_refused(monkeypatch):

@@ -35,6 +35,9 @@ SERVER_START_POLL_SECONDS = 0.1
 PROCESS_STOP_TIMEOUT_SECONDS = 10
 # How long close() waits for the thread that reads the event stream to end.
 EVENT_READER_STOP_TIMEOUT_SECONDS = 5
+# How long `hq worker list` may take to answer. It answers in well under a
+# second when the server is reachable.
+WORKER_LIST_TIMEOUT_SECONDS = 30
 
 
 class HQError(Exception):
@@ -112,9 +115,15 @@ def free_port() -> int:
 def count_gpus_per_worker(hq: str, server_dir: str | Path,
                           gpu_resource: str = "gpus/nvidia") -> list[int]:
     """Returns how many GPUs (`gpu_resource`) each connected worker of the
-    server has. HQ detects a node's NVIDIA GPUs when the worker starts."""
-    done = subprocess.run([hq, "--server-dir", str(server_dir), "--output-mode", "json",
-                           "worker", "list"], capture_output=True, text=True)
+    server has. HQ detects a node's NVIDIA GPUs when the worker starts.
+    Raises HQError if hq fails, or does not answer within
+    WORKER_LIST_TIMEOUT_SECONDS."""
+    try:
+        done = subprocess.run([hq, "--server-dir", str(server_dir), "--output-mode", "json",
+                               "worker", "list"], capture_output=True, text=True,
+                              timeout=WORKER_LIST_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as e:
+        raise HQError(f"hq worker list: no answer within {WORKER_LIST_TIMEOUT_SECONDS} s") from e
     if done.returncode != 0:
         raise HQError(f"hq worker list: {done.stderr.strip()}")
     workers: list[dict[str, Any]] = json.loads(done.stdout)

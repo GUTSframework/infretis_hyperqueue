@@ -133,7 +133,8 @@ def check_gpus(hq_bin: str, server_dir: str, gpus: int,
                wait: float = GPU_CHECK_TIMEOUT_SECONDS) -> None:
     """Exit unless an HQ worker with at least `gpus` GPUs connects within
     `wait` seconds: HQ would hold every move, and the link would idle until
-    its walltime."""
+    its walltime. The workers start in the background, so this looks every
+    GPU_CHECK_POLL_SECONDS until one has enough GPUs."""
     deadline = time.monotonic() + wait
     while True:
         found = hq.count_gpus_per_worker(hq_bin, server_dir)
@@ -141,8 +142,11 @@ def check_gpus(hq_bin: str, server_dir: str, gpus: int,
             log.info("hq workers' GPUs: %s", found)
             return
         if time.monotonic() > deadline:
+            if not found:
+                sys.exit(f"--gpus-per-task is {gpus}, but no HQ worker connected within "
+                         f"{wait:g} s; see the HQ worker logs")
             sys.exit(f"--gpus-per-task is {gpus}, but no HQ worker has that many GPUs "
-                     f"(GPUs per worker: {found or 'no worker'}); no move would ever start")
+                     f"(GPUs per worker: {found}); no move would ever start")
         time.sleep(GPU_CHECK_POLL_SECONDS)
 
 
