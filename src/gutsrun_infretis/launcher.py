@@ -84,7 +84,11 @@ def make_executor_factory(make_backend: Callable[[], Backend], spool_dir: str,
     """Returns infretis's `executor_factory`. It takes ProcessPoolExecutor's
     arguments and returns a TaskExecutor, which runs infretis's initializer
     before every call (each in a fresh task process). It appends each
-    executor it makes to `executors`, for the caller to shut down."""
+    executor it makes to `executors`, for the caller to shut down.
+
+    `mp_context` is accepted because infretis passes it, and ignored: a
+    TaskExecutor starts no local processes, and each call runs as an HQ
+    task in a process of its own."""
 
     def factory(max_workers: int | None = None, initializer: Callable[..., object] | None = None,
                 initargs: tuple[Any, ...] = (), mp_context: object = None) -> TaskExecutor:
