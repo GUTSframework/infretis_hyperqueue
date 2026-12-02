@@ -53,8 +53,12 @@ class WorkerResource(TypedDict):
     """One resource of a worker, as `hq worker list` prints it."""
 
     name: str  # e.g. "cpus", "gpus/nvidia", "mem"
-    kind: str  # "range", "list" or "sum"
+    kind: str  # "range", "list", "groups" or "sum"
+    # A "range" resource's items are the indices start to end, both included.
+    start: NotRequired[int]
+    end: NotRequired[int]
     values: NotRequired[list[str]]  # a "list" resource's items, e.g. GPU indices
+    groups: NotRequired[list[list[str]]]  # a "groups" resource's items, e.g. CPUs by socket
 
 
 class TaskFinishedEvent(TypedDict):
@@ -127,19 +131,30 @@ def count_gpus_per_worker(hq: str, server_dir: str | Path,
     if done.returncode != 0:
         raise HQError(f"hq worker list: {done.stderr.strip()}")
     workers: list[dict[str, Any]] = json.loads(done.stdout)
-    return [count_gpus(worker, gpu_resource) for worker in workers]
+    return [count_resource(worker, gpu_resource) for worker in workers]
 
 
-def count_gpus(worker: dict[str, Any], gpu_resource: str) -> int:
-    """Returns how many GPUs (`gpu_resource`) one worker of `hq worker list` has.
-    HQ lists them as a resource whose `values` are the GPUs' indices."""
+def count_resource(worker: dict[str, Any], name: str) -> int:
+    """Returns how many items of the resource `name` (e.g. CPUs or GPUs) one
+    worker of `hq worker list` has, or 0 if it has none. HQ lists the items
+    in one of three ways (`WorkerResource`), depending on how the worker
+    got them: as a range of indices, a list of them, or groups of them."""
     # In a worker's JSON, the resource list is at configuration → resources → resources:
     # the first "resources" is an object that holds the list (and other settings).
     resources: list[WorkerResource] = worker["configuration"]["resources"]["resources"]
     count = 0
     for resource in resources:
-        if resource["name"] == gpu_resource:
-            count += len(resource.get("values", []))
+        if resource["name"] != name:
+            continue
+        if "start" in resource and "end" in resource:  # a "range"
+            count += resource["end"] - resource["start"] + 1
+        elif "values" in resource:  # a "list"
+            count += len(resource["values"])
+        elif "groups" in resource:  # "groups"
+            count += sum(len(group) for group in resource["groups"])
+        else:
+            raise HQError(f"hq worker list: cannot count the {resource['kind']!r} "
+                          f"resource {name!r}")
     return count
 
 

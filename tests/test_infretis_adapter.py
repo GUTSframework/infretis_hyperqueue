@@ -102,13 +102,15 @@ def test_check_wmdrun_thread_mpi():
 
 
 def test_check_gpus(hq_cluster):
-    """Moves that ask for GPUs need a worker that has them."""
-    with pytest.raises(SystemExit, match="no HQ worker has that many GPUs .*: \\[0\\]"):
-        check_gpus(hq_cluster.hq, str(hq_cluster.dir), 1, wait=0)
+    """Moves that ask for GPUs need a worker that has them. The fixture's
+    worker has the GPUs that HQ detects on this machine, often none."""
+    [detected] = hq.count_gpus_per_worker(hq_cluster.hq, hq_cluster.dir)
+    with pytest.raises(SystemExit, match=f"no HQ worker has that many GPUs .*: \\[{detected}\\]"):
+        check_gpus(hq_cluster.hq, str(hq_cluster.dir), detected + 1, wait=0)
     hq_cluster.add_worker("--resource", "gpus/nvidia=[0,1]")
     check_gpus(hq_cluster.hq, str(hq_cluster.dir), 2, wait=0)
-    with pytest.raises(SystemExit, match=r"\[0, 2\]"):
-        check_gpus(hq_cluster.hq, str(hq_cluster.dir), 3, wait=0)
+    with pytest.raises(SystemExit, match=f"\\[{detected}, 2\\]"):
+        check_gpus(hq_cluster.hq, str(hq_cluster.dir), max(detected, 2) + 1, wait=0)
 
 
 def fake_hq(tmp_path, body: str) -> str:
@@ -117,6 +119,27 @@ def fake_hq(tmp_path, body: str) -> str:
     script.write_text(f"#!/bin/sh\n{body}\n")
     script.chmod(0o755)
     return str(script)
+
+
+def test_count_resource():
+    """HQ 0.26.2 lists a resource's items as a range, a list or groups. A
+    GPU it detects itself is a range: `{"kind": "range", "start": 0, "end": 0}`."""
+    def worker(*resources):
+        return {"configuration": {"resources": {"resources": list(resources)}}}
+
+    detected = worker({"kind": "range", "name": "cpus", "start": 0, "end": 3},
+                      {"kind": "range", "name": "gpus/nvidia", "start": 0, "end": 0},
+                      {"kind": "sum", "name": "mem", "size": 634346679})
+    assert hq.count_resource(detected, "cpus") == 4
+    assert hq.count_resource(detected, "gpus/nvidia") == 1
+    given = worker({"kind": "list", "name": "cpus", "values": ["0", "2", "5"]},
+                   {"kind": "list", "name": "gpus/nvidia", "values": ["0", "1"]})
+    assert hq.count_resource(given, "cpus") == 3
+    assert hq.count_resource(given, "gpus/nvidia") == 2
+    by_socket = worker({"kind": "groups", "name": "cpus",
+                        "groups": [["0", "1", "2"], ["3", "4", "5"]]})
+    assert hq.count_resource(by_socket, "cpus") == 6
+    assert hq.count_resource(by_socket, "gpus/nvidia") == 0
 
 
 def test_check_gpus_no_worker(tmp_path):
