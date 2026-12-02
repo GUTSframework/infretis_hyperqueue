@@ -116,11 +116,11 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def count_gpus_per_worker(hq: str, server_dir: str | Path,
-                          gpu_resource: str = "gpus/nvidia") -> list[int]:
-    """Returns how many GPUs (`gpu_resource`) each connected worker of the
-    server has. HQ detects a node's NVIDIA GPUs when the worker starts.
-    Raises HQError if hq fails, or does not answer within
+def count_cpus_and_gpus_per_worker(hq: str, server_dir: str | Path,
+                                   gpu_resource: str = "gpus/nvidia") -> list[tuple[int, int]]:
+    """Returns how many CPUs and GPUs (`gpu_resource`) each connected worker
+    of the server has, as (CPUs, GPUs). HQ detects a node's NVIDIA GPUs when
+    the worker starts. Raises HQError if hq fails, or does not answer within
     WORKER_LIST_TIMEOUT_SECONDS."""
     try:
         done = subprocess.run([hq, "--server-dir", str(server_dir), "--output-mode", "json",
@@ -131,7 +131,8 @@ def count_gpus_per_worker(hq: str, server_dir: str | Path,
     if done.returncode != 0:
         raise HQError(f"hq worker list: {done.stderr.strip()}")
     workers: list[dict[str, Any]] = json.loads(done.stdout)
-    return [count_resource(worker, gpu_resource) for worker in workers]
+    return [(count_resource(worker, "cpus"), count_resource(worker, gpu_resource))
+            for worker in workers]
 
 
 def count_resource(worker: dict[str, Any], name: str) -> int:

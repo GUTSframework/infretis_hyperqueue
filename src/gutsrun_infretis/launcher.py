@@ -67,10 +67,10 @@ from gutsrun_infretis.workload import InfretisRun
 
 TESTED_COMMIT = "2502487"  # the fork's commit in requirements.txt
 EXIT_DONE, EXIT_STOPPED, EXIT_REFUSED = 0, 3, 4
-# How long to wait for an HQ worker with enough GPUs to connect.
-GPU_CHECK_TIMEOUT_SECONDS = 60
-# How long to wait between two looks at the HQ workers' GPUs.
-GPU_CHECK_POLL_SECONDS = 1
+# How long to wait for an HQ worker with enough CPUs and GPUs to connect.
+WORKER_CHECK_TIMEOUT_SECONDS = 60
+# How long to wait between two looks at the HQ workers.
+WORKER_CHECK_POLL_SECONDS = 1
 
 log = logging.getLogger("gutsrun_infretis")
 
@@ -129,25 +129,28 @@ def check_infretis() -> None:
                  "because the version number is the same: add --force-reinstall.")
 
 
-def check_gpus(hq_bin: str, server_dir: str, gpus: int,
-               wait: float = GPU_CHECK_TIMEOUT_SECONDS) -> None:
-    """Exit unless an HQ worker with at least `gpus` GPUs connects within
-    `wait` seconds: HQ would hold every move, and the link would idle until
-    its walltime. The workers start in the background, so this looks every
-    GPU_CHECK_POLL_SECONDS until one has enough GPUs."""
+def check_workers(hq_bin: str, server_dir: str, cores: int, gpus: int,
+                  wait: float = WORKER_CHECK_TIMEOUT_SECONDS) -> None:
+    """Exit unless an HQ worker with at least `cores` CPUs and `gpus` GPUs
+    connects within `wait` seconds: HQ would hold every move, and the link
+    would idle until its walltime. The workers start in the background, so
+    this looks every WORKER_CHECK_POLL_SECONDS until one has enough."""
     deadline = time.monotonic() + wait
     while True:
-        found = hq.count_gpus_per_worker(hq_bin, server_dir)
-        if any(n >= gpus for n in found):
-            log.info("hq workers' GPUs: %s", found)
+        try:
+            found = hq.count_cpus_and_gpus_per_worker(hq_bin, server_dir)
+        except hq.HQError as e:
+            sys.exit(f"cannot list the HQ workers: {e}")
+        if any(cpus >= cores and n_gpus >= gpus for cpus, n_gpus in found):
+            log.info("hq workers' (CPUs, GPUs): %s", found)
             return
         if time.monotonic() > deadline:
             if not found:
-                sys.exit(f"--gpus-per-task is {gpus}, but no HQ worker connected within "
-                         f"{wait:g} s; see the HQ worker logs")
-            sys.exit(f"--gpus-per-task is {gpus}, but no HQ worker has that many GPUs "
-                     f"(GPUs per worker: {found}); no move would ever start")
-        time.sleep(GPU_CHECK_POLL_SECONDS)
+                sys.exit(f"no HQ worker connected within {wait:g} s; see the HQ worker logs")
+            sys.exit(f"--cores-per-task is {cores} and --gpus-per-task is {gpus}, but no "
+                     f"HQ worker has that many (CPUs, GPUs per worker: {found}); no move "
+                     "would ever start")
+        time.sleep(WORKER_CHECK_POLL_SECONDS)
 
 
 def check_wmdrun(wmdrun: list[object], cores: int) -> int | None:
@@ -252,8 +255,7 @@ def main(argv: list[str] | None = None) -> int:
             own_hq_server.enter_context(hq.running_server_and_worker(
                 hq_bin, Path(server_dir), "gutsrun", cores))
             log.info("own hq server in %s, worker with %d cores", server_dir, cores)
-        if args.gpus_per_task:
-            check_gpus(hq_bin, server_dir, args.gpus_per_task)
+        check_workers(hq_bin, server_dir, args.cores_per_task, args.gpus_per_task)
         # infretis says why it refuses on its "main" logger, which only has
         # a NullHandler until the run starts; show the reason on stderr.
         to_stderr = logging.StreamHandler()

@@ -20,15 +20,15 @@ import pytest
 pytest.importorskip("infretis.setup", exc_type=ImportError)
 pytestmark = pytest.mark.hq
 
-from conftest import wait_for  # noqa: E402
+from conftest import HQ_CPUS, wait_for  # noqa: E402
 
 from gutsrun import hq  # noqa: E402
 from gutsrun_infretis.launcher import (  # noqa: E402
     EXIT_DONE,
     EXIT_REFUSED,
     EXIT_STOPPED,
-    check_gpus,
     check_wmdrun,
+    check_workers,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -101,16 +101,21 @@ def test_check_wmdrun_thread_mpi():
         check_wmdrun(["gmx mdrun -ntmpi 2 -ntomp 4", "gmx mdrun -ntmpi 4 -ntomp 2"], 8)
 
 
-def test_check_gpus(hq_cluster):
-    """Moves that ask for GPUs need a worker that has them. The fixture's
-    worker has the GPUs that HQ detects on this machine, often none."""
-    [detected] = hq.count_gpus_per_worker(hq_cluster.hq, hq_cluster.dir)
-    with pytest.raises(SystemExit, match=f"no HQ worker has that many GPUs .*: \\[{detected}\\]"):
-        check_gpus(hq_cluster.hq, str(hq_cluster.dir), detected + 1, wait=0)
+def test_check_workers(hq_cluster):
+    """Moves need a worker with enough CPUs and GPUs. The fixture's worker
+    has HQ_CPUS CPUs and the GPUs that HQ detects on this machine, often
+    none."""
+    [(cpus, detected)] = hq.count_cpus_and_gpus_per_worker(hq_cluster.hq, hq_cluster.dir)
+    assert cpus == HQ_CPUS
+    check_workers(hq_cluster.hq, str(hq_cluster.dir), HQ_CPUS, detected, wait=0)
+    with pytest.raises(SystemExit, match=f"--cores-per-task is {HQ_CPUS + 1} .* no HQ worker"):
+        check_workers(hq_cluster.hq, str(hq_cluster.dir), HQ_CPUS + 1, 0, wait=0)
+    with pytest.raises(SystemExit, match=rf"\[\({HQ_CPUS}, {detected}\)\]"):
+        check_workers(hq_cluster.hq, str(hq_cluster.dir), 1, detected + 1, wait=0)
     hq_cluster.add_worker("--resource", "gpus/nvidia=[0,1]")
-    check_gpus(hq_cluster.hq, str(hq_cluster.dir), 2, wait=0)
-    with pytest.raises(SystemExit, match=f"\\[{detected}, 2\\]"):
-        check_gpus(hq_cluster.hq, str(hq_cluster.dir), max(detected, 2) + 1, wait=0)
+    check_workers(hq_cluster.hq, str(hq_cluster.dir), 1, 2, wait=0)
+    with pytest.raises(SystemExit, match=rf"\({HQ_CPUS}, {detected}\), \({HQ_CPUS}, 2\)"):
+        check_workers(hq_cluster.hq, str(hq_cluster.dir), 1, max(detected, 2) + 1, wait=0)
 
 
 def fake_hq(tmp_path, body: str) -> str:
@@ -142,17 +147,17 @@ def test_count_resource():
     assert hq.count_resource(by_socket, "gpus/nvidia") == 0
 
 
-def test_check_gpus_no_worker(tmp_path):
-    """No worker connected is not the same as too few GPUs."""
+def test_check_workers_no_worker(tmp_path):
+    """No worker connected is not the same as too few CPUs or GPUs."""
     with pytest.raises(SystemExit, match="no HQ worker connected within 0 s"):
-        check_gpus(fake_hq(tmp_path, "echo '[]'"), str(tmp_path), 1, wait=0)
+        check_workers(fake_hq(tmp_path, "echo '[]'"), str(tmp_path), 1, 0, wait=0)
 
 
 def test_worker_list_that_hangs(tmp_path, monkeypatch):
     """A `hq worker list` that never answers raises, instead of hanging."""
     monkeypatch.setattr(hq, "WORKER_LIST_TIMEOUT_SECONDS", 0.2)
     with pytest.raises(hq.HQError, match="no answer within 0.2 s"):
-        hq.count_gpus_per_worker(fake_hq(tmp_path, "exec sleep 10"), tmp_path)
+        hq.count_cpus_and_gpus_per_worker(fake_hq(tmp_path, "exec sleep 10"), tmp_path)
 
 
 def test_infretis_from_another_commit_refused(monkeypatch):
