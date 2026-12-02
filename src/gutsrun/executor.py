@@ -69,18 +69,20 @@ class Resources:
     env: dict[str, str] = field(default_factory=dict)
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any] | None, default: "Resources") -> "Resources":
-        """A copy of `default`, with the keys in `d` replaced (`env` is
-        merged). Never `default` itself: callers change what they get."""
-        d = d or {}
-        unknown = set(d) - {"cores", "gpus", "cwd", "env"}
+    def from_dict(cls, resource_dict: dict[str, Any] | None,
+                  default: "Resources") -> "Resources":
+        """Returns a copy of `default`, with the keys in `resource_dict`
+        replaced (`env` is merged). Never `default` itself: callers change
+        what they get."""
+        resource_dict = resource_dict or {}
+        unknown = set(resource_dict) - {"cores", "gpus", "cwd", "env"}
         if unknown:
             raise ValueError(f"unknown resource keys: {sorted(unknown)}")
         return cls(
-            cores=d.get("cores", default.cores),
-            gpus=d.get("gpus", default.gpus),
-            cwd=d.get("cwd", default.cwd),
-            env={**default.env, **d.get("env", {})},
+            cores=resource_dict.get("cores", default.cores),
+            gpus=resource_dict.get("gpus", default.gpus),
+            cwd=resource_dict.get("cwd", default.cwd),
+            env={**default.env, **resource_dict.get("env", {})},
         )
 
 
@@ -139,8 +141,8 @@ class TaskExecutor(Executor):
         self.spool = Path(spool_dir).resolve()
         # Sorts by start time, and does not collide.
         self.dir = self.spool / f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(4)}"
-        for sub in ("in", "out", "log"):
-            (self.dir / sub).mkdir(parents=True)
+        for subdir in ("in", "out", "log"):
+            (self.dir / subdir).mkdir(parents=True)
 
         self._lock = threading.Lock()  # guards _pending, _seq and backend calls
         self._pending: dict[str, Future[Any]] = {}
