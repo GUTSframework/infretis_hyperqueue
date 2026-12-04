@@ -249,9 +249,15 @@ in `$HQ_SERVER_DIR` (a chain's link sets it). Without one, the launcher
 starts its own server and a worker on all the cores it may use, for the
 run (`gutsrun-hq/`, removed at the end; logs `gutsrun-hq-*.log`), in a
 session of their own so that a Ctrl-C stops infretis gracefully before
-HQ. There is no HQ-free mode: plain `infretisrun` is the baseline. The
-launcher
-passes infretis a `TaskExecutor` factory (`executor_factory`, a hook in the
+HQ. gutsrun starts every HQ server and worker with an empty signal mask
+(`gutsrun.clean_signals`): on DAS-6, Slurm hands a job's `exec`ed command
+and every srun step a blocked SIGCHLD, and a worker that inherits it never
+sees its tasks exit, so they stay `RUNNING`. Start a server and workers of
+your own for `HQ_SERVER_DIR` the same way there:
+`.venv/bin/python -m gutsrun.clean_signals hq worker start ...`.
+
+There is no HQ-free mode: plain `infretisrun` is the baseline. The
+launcher passes infretis a `TaskExecutor` factory (`executor_factory`, a hook in the
 GUTS fork, `requirements.txt`), which runs infretis's own worker
 initializer before every move. In the fork, the initializer needs no
 shared state, each move logs to `worker{pin}.log`, the workers leave the
@@ -291,8 +297,9 @@ runs `.venv/bin/python -m gutsrun.link ...`, which runs the workload's
 command.
 The link writes the HQ server's access file (host, ports the OS picked as
 free, keys) before starting the server, so with `nodes` > 1 one srun step
-runs `hq worker start` directly on each of the other nodes: a worker that
-starts first retries every 2 s until the server listens.
+runs `hq worker start` (through `gutsrun.clean_signals`) on each of the
+other nodes: a worker that starts first retries every 2 s until the
+server listens.
 
 Bench chains on DAS-6, from the repo root on `fs0`:
 

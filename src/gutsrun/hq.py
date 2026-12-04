@@ -11,6 +11,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -38,6 +39,11 @@ EVENT_READER_STOP_TIMEOUT_SECONDS = 5
 # How long `hq worker list` may take to answer. It answers in well under a
 # second when the server is reachable.
 WORKER_LIST_TIMEOUT_SECONDS = 30
+
+
+# Starts a command through gutsrun.clean_signals, with an empty signal mask:
+# the HQ server and workers, which otherwise inherit what Slurm blocks.
+CLEAN_SIGNALS = [sys.executable, "-m", "gutsrun.clean_signals"]
 
 
 class HQError(Exception):
@@ -172,6 +178,7 @@ def running_server_and_worker(hq: str, server: Path, log_prefix: str, cores: int
 
     Both run in a session of their own: a Ctrl-C in the terminal goes to
     the caller, which stops its tasks before the `with` block stops HQ.
+    Both start with an empty signal mask (`gutsrun.clean_signals`).
 
     An existing `server` directory is removed first, with a warning: it is
     left over from a server that was not stopped (a link killed hard, a
@@ -191,7 +198,8 @@ def running_server_and_worker(hq: str, server: Path, log_prefix: str, cores: int
     try:
         with open(f"{log_prefix}-hq-server.log", "wb") as out:
             processes.append(subprocess.Popen(
-                [hq, "server", "start", "--server-dir", str(server), "--access-file", str(access)],
+                [*CLEAN_SIGNALS, hq, "server", "start", "--server-dir", str(server),
+                 "--access-file", str(access)],
                 stdout=out, stderr=subprocess.STDOUT, start_new_session=True))
         # The server writes hq-current on this node, so no NFS cache hides it.
         deadline = time.monotonic() + SERVER_START_TIMEOUT_SECONDS
@@ -201,7 +209,8 @@ def running_server_and_worker(hq: str, server: Path, log_prefix: str, cores: int
             time.sleep(SERVER_START_POLL_SECONDS)
         with open(f"{log_prefix}-hq-worker.log", "wb") as out:
             processes.append(subprocess.Popen(
-                [hq, "worker", "start", "--server-dir", str(server), "--cpus", str(cores)],
+                [*CLEAN_SIGNALS, hq, "worker", "start", "--server-dir", str(server),
+                 "--cpus", str(cores)],
                 stdout=out, stderr=subprocess.STDOUT, env=env, start_new_session=True))
         log.info(f"hq server and worker started in {server}")
         yield
@@ -225,7 +234,9 @@ def running_workers_on_other_nodes(hq: str, server: Path, log_prefix: str, other
     which there are `other_nodes`, for the `with` block. (This node runs the
     server and its own worker: `running_server_and_worker`.) The workers
     run in one srun step, in `env` (srun passes the environment on to the
-    step); each logs to `<log_prefix>-hq-worker-<node>.log`.
+    step); each logs to `<log_prefix>-hq-worker-<node>.log`. Each starts
+    with an empty signal mask (`gutsrun.clean_signals`), which Slurm does
+    not give an srun step on every site.
 
     A worker that dies during the block ends neither the block nor the
     other workers (`--kill-on-bad-exit=0`): HQ reruns its tasks elsewhere.
@@ -241,7 +252,8 @@ def running_workers_on_other_nodes(hq: str, server: Path, log_prefix: str, other
     argv = ["srun", f"--nodes={other_nodes}", f"--ntasks={other_nodes}", "--ntasks-per-node=1",
             "--relative=1", f"--cpus-per-task={cores}", "--kill-on-bad-exit=0",
             f"--output={log_prefix}-hq-worker-%N.log",
-            hq, "worker", "start", "--server-dir", str(server), "--cpus", str(cores)]
+            *CLEAN_SIGNALS, hq, "worker", "start", "--server-dir", str(server),
+            "--cpus", str(cores)]
     log.info(f"hq workers on {other_nodes} more node(s): {shlex.join(argv)}")
     step = subprocess.Popen(argv, env=env)
     try:

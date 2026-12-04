@@ -1,9 +1,14 @@
 """Failure injection on a real HQ server: a worker killed under a running
 task, a task that cannot start, a cancel, a lost or unreadable event
-stream, a failing close, a server without its access file."""
+stream, a failing close, a server without its access file, HQ started
+with a blocked signal."""
 
+import contextlib
 import signal
+import subprocess
+import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import helpers
@@ -12,7 +17,7 @@ from conftest import wait_for
 
 from gutsrun import TaskExecutor, TaskFailed
 from gutsrun.executor import Resources
-from gutsrun.hq import HQBackend, HQError, running_server_and_worker
+from gutsrun.hq import CLEAN_SIGNALS, HQBackend, HQError, running_server_and_worker
 
 
 def test_hq_reruns_task_after_worker_crash(hq_cluster, tmp_path):
@@ -159,6 +164,70 @@ def test_hq_server_that_cannot_get_its_access_file_is_an_hq_error(fake_hq, tmp_p
     with pytest.raises(HQError, match="generate-access: cannot bind"):
         with running_server_and_worker(fake_hq, tmp_path / "server", str(tmp_path / "x"), 1):
             pass
+
+
+def signal_set(status: str, field: str) -> int:
+    """A `Sig...` field of a /proc/<pid>/status text, as a number."""
+    return int(next(line for line in status.splitlines() if line.startswith(f"{field}:"))
+               .split()[1], 16)
+
+
+def bit(signum: int) -> int:
+    return 1 << (signum - 1)
+
+
+@contextlib.contextmanager
+def sigchld_blocked() -> Iterator[None]:
+    """SIGCHLD blocked in this thread for the block, as Slurm passes it on."""
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").exists(), reason="needs /proc")
+def test_clean_signals_starts_a_command_with_no_signal_blocked_or_ignored():
+    with sigchld_blocked():
+        status = subprocess.run([*CLEAN_SIGNALS, "cat", "/proc/self/status"],
+                                capture_output=True, text=True, check=True).stdout
+    assert signal_set(status, "SigBlk") == 0
+    assert signal_set(status, "SigIgn") & (bit(signal.SIGPIPE) | bit(signal.SIGXFSZ)) == 0
+
+
+def test_clean_signals_reports_a_command_that_does_not_start():
+    done = subprocess.run([*CLEAN_SIGNALS, "/nonexistent/hq"], capture_output=True, text=True)
+    assert done.returncode == 127
+    assert "cannot run /nonexistent/hq" in done.stderr
+
+
+# `server generate-access` and `server stop` succeed; `server start` marks
+# itself started; `worker start` copies its own /proc status into the server
+# directory. Both then exit. Python, not bash: bash resets the signal mask of
+# some of the commands it runs, which would hide what the worker inherits.
+RECORDING_HQ = """\
+import shutil, sys
+from pathlib import Path
+command, server = sys.argv[1:3], Path(sys.argv[4]) if len(sys.argv) > 4 else None
+if command == ["server", "start"]:
+    (server / "hq-current").touch()
+elif command == ["worker", "start"]:
+    shutil.copy("/proc/self/status", server / "worker-status.tmp")
+    (server / "worker-status.tmp").rename(server / "worker-status")
+"""
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").exists(), reason="needs /proc")
+def test_hq_worker_starts_with_no_signal_blocked(tmp_path):
+    fake = tmp_path / "hq"
+    fake.write_text(f"#!{sys.executable}\n{RECORDING_HQ}")
+    fake.chmod(0o755)
+    server = tmp_path / "server"
+    with sigchld_blocked():
+        with running_server_and_worker(str(fake), server, str(tmp_path / "x"), 1):
+            wait_for(lambda: (server / "worker-status").exists(), what="worker started")
+            status = (server / "worker-status").read_text()
+    assert signal_set(status, "SigBlk") == 0
 
 
 def test_hq_server_directory_left_over_is_removed_with_a_warning(hq_cluster, tmp_path, caplog):
