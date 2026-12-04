@@ -155,7 +155,7 @@ requirements-lock.txt   exact versions, installed by setup-venv.sh
 scripts/get-hq.sh       pinned hq binary into ./bin, for clusters without Nix
 src/gutsrun/hq-release.toml  the pinned hq release (version, sha256), read by flake.nix, get-hq.sh, hq.py
 scripts/setup-venv.sh   .venv from the lock file, plus this checkout (editable); bin/gutsrun-infretis
-scripts/sync.sh         git push to the clone on a login node, rsync runs/<site>/ back
+scripts/sync.sh         git push to the clone on a login node, rsync runs/ back
 scripts/wait-jobs.sh    poll a login node's squeue until jobs finish, optionally pull
 scripts/das6/           probe-login.sh (what the login node has, read-only);
                         install-engines.sh (GROMACS, LAMMPS from conda-forge)
@@ -389,6 +389,7 @@ branch checked out there, and its files follow. Only commits travel: to
 try a change on DAS-6, commit it (a WIP commit can be amended later; the
 push is forced). Runs record the clone's `git describe --dirty`. The push
 is refused if files in the clone were changed there, rather than
-overwriting them. `scripts/sync.sh <host> pull` brings `runs/das6/` back.
+overwriting them. `scripts/sync.sh <host> pull` brings `runs/` back,
+every site's subdirectory that the clone has.
 `scripts/wait-jobs.sh <host> <jobid>` (or `--run <rundir>` for a chain)
 waits on the laptop until jobs are done.

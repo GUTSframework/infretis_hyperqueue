@@ -8,11 +8,11 @@
 #         follow, and runs there record the commit. Only commits travel:
 #         uncommitted changes stay here (push says so). Refused if the clone
 #         has commits made there, which the forced push would drop.
-#   pull  <host>:$REMOTE_DIR/runs/$SITE/ -> runs/$SITE/ with rsync (adds and
-#         updates, never deletes). runs/ is not tracked by git.
+#   pull  <host>:$REMOTE_DIR/runs/ -> runs/ with rsync (adds and updates,
+#         never deletes), every site's runs/<site>/ that the clone has.
+#         runs/ is not tracked by git.
 #
-# REMOTE_DIR defaults to infretis_hyperqueue (relative to the remote home),
-# SITE to das6.
+# REMOTE_DIR defaults to infretis_hyperqueue (relative to the remote home).
 #
 # Once, on the login node, in the clone (git 2.4 or later):
 #
@@ -25,7 +25,6 @@ set -euo pipefail
 host="${1:?usage: scripts/sync.sh <host> [push|pull|both]}"
 mode="${2:-both}"
 remote_dir="${REMOTE_DIR:-infretis_hyperqueue}"
-site="${SITE:-das6}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
 push() {
@@ -46,8 +45,8 @@ push() {
 }
 
 pull() {
-    mkdir -p "$root/runs/$site"
-    rsync -av "$host:$remote_dir/runs/$site/" "$root/runs/$site/"
+    mkdir -p "$root/runs"
+    rsync -av "$host:$remote_dir/runs/" "$root/runs/"
 }
 
 case "$mode" in
