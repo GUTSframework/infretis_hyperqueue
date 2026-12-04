@@ -5,6 +5,7 @@ From a cluster's login node:
 
     cd <run directory>          # infretis.toml, load/, the engine's inputs
     gutsrun-infretis submit --site das6 --time 00:14:00 --links 20
+    gutsrun-infretis submit --site snellius --engine gromacs
     gutsrun-infretis submit --check     # the checks and the sbatch command only
     gutsrun-infretis status [--follow | --json]
     gutsrun-infretis stop
@@ -66,6 +67,9 @@ class Config:
     (`ChainSpec` for the chain's settings, `InfretisRun` for the moves')."""
 
     site: str | None = setting("sites/<site>.toml in the gutsrun checkout (required)")
+    engine: str | None = setting("the MD engine whose setup the site file has under "
+                                 "[engines.<engine>], e.g. gromacs (default: infretis.toml's "
+                                 "[engine] class, if the site has it; else none)")
     name: str | None = setting("label for the Slurm job names (default: the directory's name)")
     time: str | None = setting("walltime per link, e.g. 00:14:00 (default: the site's "
                                "max_walltime)")
@@ -87,7 +91,7 @@ SETTINGS = [f.name for f in dataclasses.fields(Config)]  # gutsrun.toml's keys
 # (tests/test_chain.py checks this).
 CHAIN_SETTINGS = ["links", "margin", "nodes", "constraint"]  # passed on to ChainSpec
 WORKLOAD_SETTINGS = [f.name for f in dataclasses.fields(InfretisRun)]  # to InfretisRun
-SPECIAL_SETTINGS = ["site", "name", "time"]  # each with its own rule in make_spec
+SPECIAL_SETTINGS = ["site", "engine", "name", "time"]  # each with its own rule in make_spec
 
 CONFIG_HELP = {f.name: f.metadata["help"] for f in dataclasses.fields(Config)}
 # `int | None` -> int: what a setting's value must be when it is set.
@@ -123,8 +127,32 @@ def read_gutsrun_toml(rundir: Path) -> Config:
     return Config(**values)
 
 
+def choose_engine(options: Config, from_file: Config, rundir: Path,
+                  site: Site) -> tuple[str | None, str]:
+    """The engine whose setup the links run, and where that choice came from:
+    --engine, gutsrun.toml, or else infretis.toml's [engine] class if the
+    site has that engine. Raises SiteError if an engine named by the user
+    is not in the site file."""
+    for chosen, source in [(options.engine, "from --engine"),
+                           (from_file.engine, "from gutsrun.toml")]:
+        if chosen is not None:
+            site.setup_lines(chosen)
+            return chosen, source
+    path = rundir / "infretis.toml"
+    try:
+        engine = tomllib.loads(path.read_text()).get("engine", {}).get("class")
+    except tomllib.TOMLDecodeError as e:
+        raise ChainError(f"{path}: not valid TOML: {e}") from None
+    if engine is None:
+        return None, "infretis.toml has no [engine] class"
+    if engine in site.engines:
+        return engine, "infretis.toml's [engine] class"
+    return None, (f"infretis.toml's [engine] class is {engine!r}, and sites/{site.name}.toml "
+                  f"has no [engines.{engine}]")
+
+
 def make_spec(rundir: Path, options: Config,
-              root: str | Path = ROOT) -> tuple[ChainSpec, str]:
+              root: str | Path = ROOT) -> tuple[ChainSpec, str, str]:
     """Build the chain for the run in `rundir`.
 
     The settings come from `rundir`'s gutsrun.toml; those set in `options`
@@ -132,8 +160,9 @@ def make_spec(rundir: Path, options: Config,
     defaults. `root` is the gutsrun checkout, whose sites/ holds the site
     files.
 
-    Returns the chain and where its walltime came from (--time,
-    gutsrun.toml or the site's max_walltime), which `submit` prints.
+    Returns the chain, where its walltime came from (--time, gutsrun.toml or
+    the site's max_walltime) and where its engine came from (see
+    `choose_engine`), which `submit` prints.
     Raises ChainError if the run directory or the settings will not do."""
     rundir = rundir.resolve()
     if not (rundir / "infretis.toml").exists():
@@ -166,10 +195,11 @@ def make_spec(rundir: Path, options: Config,
             raise ChainError("no time: set `time` in gutsrun.toml or pass --time")
         time, source = limit, f"max_walltime {limit} in sites/{config.site}.toml"
 
+    engine, engine_source = choose_engine(options, from_file, rundir, site)
     spec = ChainSpec(rundir=str(rundir), site=config.site, name=config.name or rundir.name,
                      workload="gutsrun_infretis.workload:InfretisRun", time=time, args=asdict(run),
-                     root=str(root), **chosen(CHAIN_SETTINGS))
-    return spec, source
+                     engine=engine, root=str(root), **chosen(CHAIN_SETTINGS))
+    return spec, source, engine_source
 
 
 def describe_submit(spec: ChainSpec) -> list[str]:
@@ -218,9 +248,10 @@ def main(argv: list[str] | None = None) -> None:
     setup_logging()
     try:
         if args.command == "submit":
-            spec, source = make_spec(args.rundir,
-                                     Config(**{key: getattr(args, key) for key in SETTINGS}))
+            spec, source, engine_source = make_spec(
+                args.rundir, Config(**{key: getattr(args, key) for key in SETTINGS}))
             print(f"walltime per link: {spec.time} ({source})")
+            print(f"engine setup: {spec.engine or 'none'} ({engine_source})")
             if args.check:
                 print(*describe_submit(spec), sep="\n")
             else:

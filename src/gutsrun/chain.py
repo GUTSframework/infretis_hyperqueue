@@ -23,9 +23,10 @@ Each link:
 2. Submits the next link right away with the dependency `afterany` on this
    one: Slurm starts it once this job has ended in any state (finished,
    failed, cancelled, timed out). A link that is killed is still followed.
-3. If the site sets `[environment] setup`, runs those lines in bash, e.g.
-   `module load` for the programs the tasks call. The HQ workers, and so
-   their tasks, and the workload run in the environment they leave.
+3. Runs the site's setup lines in bash: `[environment] setup`, then, if
+   the chain names an `engine`, that engine's `[engines.<engine>] setup`,
+   e.g. `module load` for the programs the tasks call. The HQ workers, and
+   so their tasks, and the workload run in the environment they leave.
 4. If the workload needs HQ: starts an HQ server and one worker inside the
    job, in a fresh server directory on the shared file system, without a
    journal. The workload's own state is what a restart continues from.
@@ -148,6 +149,7 @@ class ChainSpec:
     links: int = 10  # most links in the chain
     nodes: int = 1  # per link; nodes after the first only run HQ workers
     constraint: str | None = None  # Slurm node features the link needs, e.g. "A4000"
+    engine: str | None = None  # the site's [engines.<engine>] to set up; None: no engine's
     root: str = str(ROOT)  # project checkout: sites/, .venv, bin/
 
     @property
@@ -401,6 +403,7 @@ def check_before_start(spec: ChainSpec, submitting: bool = True) -> StartPlan:
     link run by hand."""
     root = Path(spec.root)
     site = Site(root, spec.site)
+    site.setup_lines(spec.engine)  # the site provides the engine
     check_walltime_exceeds_margin(spec)
     if submitting and not shutil.which("sbatch"):
         raise ChainError("no sbatch on PATH; submit from the cluster's login node")
@@ -716,9 +719,9 @@ class Link:
         with contextlib.ExitStack() as stack:
             python = str(Path(spec.root) / ".venv" / "bin" / "python")
             env = dict(os.environ)
-            if site.setup:
-                log.info(f"site setup: {site.setup!r}")
-                env = env_after_site_setup(site.setup, env)
+            if setup := site.setup_lines(spec.engine):
+                log.info(f"site setup: {setup!r}")
+                env = env_after_site_setup(setup, env)
             if self.workload.needs_hq:
                 hq_bin = hq.find_hq_binary(spec.root)
                 server = spec.gutsrun_dir / f"hq-{self.job}"

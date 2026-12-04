@@ -103,6 +103,7 @@ Instead of options, a run directory can hold its settings in
 
 ```toml
 site = "das6"
+engine = "gromacs"     # the site's setup for this MD engine (not set: infretis.toml's [engine] class)
 links = 20             # a cap on the whole chain
 time = "00:14:00"      # walltime per link (not set: the site's max_walltime)
 margin = 90            # seconds before the walltime that SIGTERM comes
@@ -120,7 +121,12 @@ Only `site` is needed (here or as `--site`); `gutsrun-infretis submit
 
 The simulation itself (steps, workers, engines) stays in `infretis.toml`.
 `submit` and `submit --check` first print the walltime per link and where
-it came from: `--time`, `gutsrun.toml`, or the site's `max_walltime`.
+it came from: `--time`, `gutsrun.toml`, or the site's `max_walltime`;
+then the engine whose setup lines the links run, and where that came
+from: `--engine`, `gutsrun.toml`, or `infretis.toml`'s `[engine] class`
+when the site file has that engine. `engine` is rarely needed: only to
+pick an engine the class does not name (e.g. a second GROMACS build under
+`[engines.gromacs-gpu]`).
 More nodes only help if infretis has more `workers` than one node's cores
 hold (`workers` × `cores_per_task` > the site's `cores_per_node`).
 If no node of a link has `cores_per_task` cores and `gpus_per_task`
@@ -184,11 +190,15 @@ differ between clusters:
   Slurm ends a job up to about a minute after its walltime (its time
   checks run every 30 s or so, then `KillWait`), whatever the walltime. Where Slurm itself enforces the limits, leave it
   out.
-- **How the MD engine is loaded.** Usually a site module, whose name
-  differs from cluster to cluster. `[environment] setup` holds the lines
-  that load it (e.g. `module load GROMACS`); each link runs them before
-  it starts HQ and infretis, and every move runs in the environment they
-  leave.
+- **How the MD engines are loaded.** Usually a site module, whose name
+  differs from cluster to cluster. Each engine gets its own table,
+  `[engines.<name>]`, whose `setup` holds the lines that load it (e.g.
+  `module load GROMACS`); a run uses one engine, so modules that cannot
+  be loaded together (as on Snellius) do not clash. Each link runs
+  `[environment] setup` (for every run), then its engine's setup, before
+  it starts HQ and infretis; every move runs in the environment they
+  leave. An engine already on `PATH` gets an empty table, so that a run
+  may still name it.
 
 ## DAS-6
 

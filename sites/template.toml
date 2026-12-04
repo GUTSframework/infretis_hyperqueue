@@ -23,11 +23,20 @@ cores_per_node = 24
 # max_walltime = "00:15:00"
 
 [environment]
-# Shell lines each link runs in bash before it starts anything, to make the
-# programs the tasks call available, e.g. the MD engine's `module load`.
-# Default: none. Module names differ between clusters (`module avail` or
-# `module spider <name>` lists them). The HQ workers on every node of the
-# job, so every task, and the workload run in the environment these lines
-# leave; their output goes to the link's log, and a failing command fails the
-# link. Several lines: a TOML multi-line string ("""...""").
+# Shell lines each link runs in bash before it starts anything, to make
+# available what every run needs, whatever its MD engine. Default: none.
+# The HQ workers on every node of the job, so every task, and the workload
+# run in the environment these lines leave; their output goes to the link's
+# log, and a failing command fails the link. Several lines: a TOML
+# multi-line string ("""...""").
+# setup = "module load 2024"
+
+# One table per MD engine the site provides, named as a run picks it
+# (`engine` in gutsrun.toml; for infretis, by default its [engine] class,
+# e.g. gromacs or lammps). Default: none.
+[engines.gromacs]
+# Shell lines that make the engine available, run after [environment]
+# setup, in the same way: usually its `module load`. Module names differ
+# between clusters (`module avail` or `module spider <name>` lists them).
+# Default: none, for an engine already on PATH.
 # setup = "module load GROMACS"

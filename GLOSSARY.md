@@ -18,8 +18,11 @@ they fit together is at the end.
 - **Margin**: how many seconds before the walltime Slurm sends a link
   SIGTERM (default 90), the signal to stop.
 - **Site**: what gutsrun knows about a cluster, in `sites/<site>.toml`:
-  partition, cores per node, `max_walltime`, the setup lines that load the
-  MD engine.
+  partition, cores per node, `max_walltime`, and the setup lines that load
+  each MD engine it provides (`[engines.<engine>]`).
+- **Engine**: the MD program a run's moves call (GROMACS, LAMMPS, ...).
+  A run picks one with `engine`, by default infretis's `[engine] class`;
+  the site file says how to load it.
 - **Workload**: what a link runs, and how it tells how far the run got.
   For infretis: the launcher, and `restart.toml`.
 

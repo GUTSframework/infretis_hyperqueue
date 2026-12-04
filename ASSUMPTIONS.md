@@ -21,8 +21,8 @@ Exact Python package versions: `requirements-lock.txt`.
 ## Runtime design
 
 - MD engines come from the cluster, usually as a site module whose name
-  differs per cluster (reported); a site file's `[environment] setup`
-  loads it. GUTS does not ship engines.
+  differs per cluster (reported); a site file's `[engines.<engine>]
+  setup` loads it. GUTS does not ship engines.
 - One HQ task per MC move, each a fresh Python process: starting one
   costs about 1 s on DAS-6 (mostly imports). Production moves take minutes
   to hours, up to about a day (reported), so this is a few percent at most

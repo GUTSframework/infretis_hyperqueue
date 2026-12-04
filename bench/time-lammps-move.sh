@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Time what an infretis LAMMPS move costs on a cluster's compute node, in the
-# environment a site's `[environment] setup` leaves: Python imports from the
+# environment a site's setup lines for LAMMPS leave: Python imports from the
 # venv, `lmp` start-up, and a fixed-length MD run of the water_dissociation
 # example. Moves end where their path crosses an interface, so their own
 # lengths cannot be compared between clusters; a fixed nsteps can.
@@ -8,8 +8,8 @@
 # Submit from the repo root, with the site's partition and a whole node, as
 # a link would run:
 #
-#   sbatch -p rome -N 1 --exclusive -t 00:05:00 -o runs/snellius-lammps/%j-time-lammps-move.out \
-#       bench/time-lammps-move.sh snellius-lammps
+#   sbatch -p rome -N 1 --exclusive -t 00:05:00 -o runs/snellius/%j-time-lammps-move.out \
+#       bench/time-lammps-move.sh snellius
 #   sbatch -t 00:05:00 -o runs/das6/%j-time-lammps-move.out bench/time-lammps-move.sh das6
 #
 # NSTEPS (default 1000) sets the MD run's length; REPEAT (default 3) how often
@@ -26,8 +26,10 @@ cd "$root"
 python="$root/.venv/bin/python"
 example="$root/examples/water_dissociation_lammps"
 
-setup="$("$python" -c 'import sys, tomllib
-print(tomllib.load(open(sys.argv[1], "rb")).get("environment", {}).get("setup", ""))' "sites/$site.toml")"
+# As a link sets up a run with `engine = "lammps"`.
+setup="$("$python" -c 'import sys
+from gutsrun.site import Site
+print(Site(sys.argv[1], sys.argv[2]).setup_lines("lammps"))' "$root" "$site")"
 eval "$setup"
 # As in an HQ task with one core (see examples/README.md).
 export OMP_NUM_THREADS=1

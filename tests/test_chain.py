@@ -45,7 +45,14 @@ from gutsrun.chain import (
     stop_chain,
     why_chain_is_over,
 )
-from gutsrun.site import CORES_OVERRIDE_VARIABLE, SITE_KEYS, Site, SiteError, env_after_site_setup
+from gutsrun.site import (
+    CORES_OVERRIDE_VARIABLE,
+    ENGINE_KEYS,
+    SITE_KEYS,
+    Site,
+    SiteError,
+    env_after_site_setup,
+)
 from gutsrun_infretis.workload import InfretisRun
 
 REPO = Path(__file__).resolve().parent.parent
@@ -179,10 +186,19 @@ def test_template_lists_every_site_key():
     # Optional keys are commented out with their example value.
     data = tomllib.loads("\n".join(line.removeprefix("# ") if " = " in line else line
                                    for line in text.splitlines()))
+    engines = data.pop("engines")
     assert data == {table: {key: data[table][key] for key in keys}
                     for table, keys in SITE_KEYS.items()}
-    Site(REPO, "template")
-    Site(REPO, "das6")
+    assert [set(keys) for keys in engines.values()] == [set(ENGINE_KEYS)]
+    for name in ["template", "das6", "snellius"]:
+        Site(REPO, name)
+
+
+def test_the_snellius_engines_are_set_up_alone():
+    snellius = Site(REPO, "snellius")
+    assert sorted(snellius.engines) == ["gromacs", "lammps"]
+    assert "GROMACS" in snellius.setup_lines("gromacs")
+    assert "LAMMPS" not in snellius.setup_lines("gromacs")
 
 
 @pytest.mark.parametrize("text, error", [
@@ -196,6 +212,10 @@ def test_template_lists_every_site_key():
     (SITE.replace("cores_per_node = 2", "cores_per_node = 0"), "at least 1"),
     (SITE.replace('"00:15:00"', "15"), "max_walltime = 15 is not a string"),
     (SITE + "[environment\n", "not valid TOML"),
+    (SITE + "[engines.gromacs]\nmodule = 'x'\n", "unknown in \\[engines.gromacs\\]: module"),
+    (SITE + "[engines.gromacs]\nsetup = 1\n", "\\[engines.gromacs\\] setup = 1 is not a string"),
+    (SITE + "[engines]\ngromacs = 'module load x'\n", "engines.gromacs is not a table"),
+    ("engines = 1\n" + SITE, "engines is not a table"),
 ])
 def test_site_refusals(project, text, error):
     (project.root / "sites" / "test.toml").write_text(text)
@@ -214,6 +234,28 @@ def test_the_cores_override_variable(project, monkeypatch):
     monkeypatch.setenv(CORES_OVERRIDE_VARIABLE, "four")
     with pytest.raises(SiteError, match="'four' is not a whole number"):
         Site(project.root, "test")
+
+
+ENGINES = """
+[environment]
+setup = "a"
+[engines.gromacs]
+setup = '''
+b
+c
+'''
+[engines.lammps]
+"""
+
+
+def test_setup_lines_are_the_environments_then_the_engines(project):
+    path = project.root / "sites" / "test.toml"
+    path.write_text(path.read_text() + ENGINES)
+    site = Site(project.root, "test")
+    assert site.setup_lines("gromacs") == "a\nb\nc"
+    assert site.setup_lines("lammps") == site.setup_lines(None) == "a"
+    with pytest.raises(SiteError, match="has no engine 'cp2k'.*it has: gromacs, lammps"):
+        site.setup_lines("cp2k")
 
 
 def test_env_after_site_setup_keeps_values_with_newlines_and_equals_signs():
@@ -241,6 +283,31 @@ def test_site_setup_sets_the_workloads_environment(project):
     assert rc == 0, out
     assert "setup output" in out  # in the link's log
     assert (project.rundir / "setup.txt").read_text() == "loaded 77"
+
+
+ENGINE_SETUP = """
+[engines.gromacs]
+setup = 'export GUTSRUN_TEST_SETUP="$GUTSRUN_TEST_SETUP+gromacs"'
+[engines.lammps]
+setup = "export GUTSRUN_TEST_SETUP=lammps"
+"""
+
+
+def test_the_engines_setup_runs_after_the_environments(project):
+    path = project.root / "sites" / "test.toml"
+    path.write_text(path.read_text() + SETUP + ENGINE_SETUP)
+    spec = dataclasses.replace(project.make_spec(), engine="gromacs")
+    start_chain(spec, submit_first=False)
+    rc, out = project.link(spec, 1, SLURM_JOB_ID="77")
+    assert rc == 0, out
+    assert (project.rundir / "setup.txt").read_text() == "loaded 77+gromacs"
+
+
+def test_a_chain_with_an_engine_the_site_lacks_is_refused(project):
+    spec = dataclasses.replace(project.make_spec(), engine="gromacs")
+    with pytest.raises(SiteError, match="site 'test' has no engine 'gromacs'"):
+        start_chain(spec, submit_first=False)
+    assert not spec.gutsrun_dir.exists()
 
 
 def test_a_failing_site_setup_fails_the_link(project):
@@ -637,12 +704,13 @@ def test_submit_reads_gutsrun_toml_and_the_command_line(project, monkeypatch, ca
         'gpus_per_task = 1\nconstraint = "A4000"\n')
     with pytest.raises(ChainError, match="cores_per_task is 3, but a node of test has 2 cores"):
         cli.make_spec(rundir, cli.Config(cores_per_task=3), root=project.root)
-    spec, source = cli.make_spec(rundir, cli.Config(links=5), root=project.root)
+    spec, source, engine_source = cli.make_spec(rundir, cli.Config(links=5), root=project.root)
     assert (spec.links, spec.name, spec.time) == (5, "run", "00:15:00")  # the site's limit
     assert source == "max_walltime 00:15:00 in sites/test.toml"
     assert (spec.nodes, spec.constraint) == (3, "A4000")
     assert spec.args == {"cores_per_task": 2, "gpus_per_task": 1, "time_request": "30m"}
     assert spec.workload == "gutsrun_infretis.workload:InfretisRun"
+    assert (spec.engine, engine_source) == (None, "infretis.toml has no [engine] class")
 
     lines = cli.describe_submit(spec)
     assert lines[0] == "checks passed: run on test, not started (no restart.toml)"
@@ -651,19 +719,47 @@ def test_submit_reads_gutsrun_toml_and_the_command_line(project, monkeypatch, ca
 
     (rundir / "gutsrun.toml").write_text('site = "test"\ntime = "00:20:00"\n')
     assert cli.make_spec(rundir, cli.Config(), root=project.root)[1] == "from gutsrun.toml"
-    spec, source = cli.make_spec(rundir, cli.Config(time="00:30:00"), root=project.root)
+    spec, source, _ = cli.make_spec(rundir, cli.Config(time="00:30:00"), root=project.root)
     assert (spec.time, source) == ("00:30:00", "from --time")
     monkeypatch.setattr(cli, "make_spec", functools.partial(cli.make_spec, root=project.root))
     cli.main(["submit", "--check", str(rundir)])
     assert capsys.readouterr().out.startswith(
-        "walltime per link: 00:20:00 (from gutsrun.toml)\n")
+        "walltime per link: 00:20:00 (from gutsrun.toml)\n"
+        "engine setup: none (infretis.toml has no [engine] class)\n")
+
+
+def test_submit_picks_the_engine_from_the_settings_or_infretis_toml(project):
+    rundir = project.rundir
+    path = project.root / "sites" / "test.toml"
+    path.write_text(path.read_text() + "[engines.gromacs]\n[engines.lammps]\n")
+    (rundir / "gutsrun.toml").write_text('site = "test"\n')
+
+    def engine(**options) -> tuple[str | None, str]:
+        spec, _, source = cli.make_spec(rundir, cli.Config(**options), root=project.root)
+        return spec.engine, source
+
+    (rundir / "infretis.toml").write_text("[engine]\nclass = 'gromacs'\n")
+    assert engine() == ("gromacs", "infretis.toml's [engine] class")
+    assert engine(engine="lammps") == ("lammps", "from --engine")
+    (rundir / "gutsrun.toml").write_text('site = "test"\nengine = "lammps"\n')
+    assert engine() == ("lammps", "from gutsrun.toml")
+    (rundir / "gutsrun.toml").write_text('site = "test"\n')
+    # An engine with nothing to set up, e.g. infretis's ase: no setup, no error.
+    (rundir / "infretis.toml").write_text("[engine]\nclass = 'ase'\n")
+    assert engine() == (None, "infretis.toml's [engine] class is 'ase', and "
+                              "sites/test.toml has no [engines.ase]")
+    with pytest.raises(SiteError, match="has no engine 'cp2k'"):
+        engine(engine="cp2k")
+    (rundir / "infretis.toml").write_text("[engine\n")
+    with pytest.raises(ChainError, match="infretis.toml: not valid TOML"):
+        engine()
 
 
 def test_unset_settings_take_the_defaults_of_spec_and_infretisrun(project):
     rundir = project.rundir
     (rundir / "infretis.toml").write_text("")
     (rundir / "gutsrun.toml").write_text('site = "test"\ntime = "00:10:00"\n')
-    spec, _ = cli.make_spec(rundir, cli.Config(), root=project.root)
+    spec, _, _ = cli.make_spec(rundir, cli.Config(), root=project.root)
     defaults = {f.name: f.default for f in dataclasses.fields(ChainSpec)}
     assert (spec.links, spec.margin, spec.nodes, spec.constraint) == (
         defaults["links"], defaults["margin"], defaults["nodes"], defaults["constraint"])

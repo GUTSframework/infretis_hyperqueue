@@ -21,3 +21,9 @@ setup = '''
 export PATH="/var/scratch/$USER/miniforge3/md-bin:$PATH"
 export LD_LIBRARY_PATH="/cm/local/apps/cuda-driver/libs/current/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 '''
+
+# The [environment] PATH above already has both engines, so neither needs
+# setup lines of its own. Listed so that a run may name them.
+[engines.gromacs]
+
+[engines.lammps]

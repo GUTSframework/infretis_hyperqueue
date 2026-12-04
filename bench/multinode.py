@@ -186,7 +186,8 @@ def start(args: argparse.Namespace) -> None:
     spec = ChainSpec(rundir=str(rundir), site=args.site, name=name,
                      workload="multinode:MultiNode", pythonpath=[str(BENCH)],
                      args={"nodes": args.nodes, "command": shlex.split(args.command)},
-                     time=args.time, margin=args.margin, links=1, nodes=args.nodes)
+                     time=args.time, margin=args.margin, links=1, nodes=args.nodes,
+                     engine=args.engine)
     try:
         check_walltime_exceeds_margin(spec)
         rundir.mkdir(parents=True, exist_ok=False)
@@ -202,6 +203,8 @@ def main() -> None:
     sub = p.add_subparsers(dest="mode", required=True)
     s = sub.add_parser("start", help="start the one-link chain (on the login node)")
     s.add_argument("--site", default="das6")
+    s.add_argument("--engine", help="the site's [engines.<engine>] to set up, e.g. gromacs "
+                   "for gmx_mpi (default: none)")
     s.add_argument("--nodes", type=int, default=2)
     s.add_argument("--time", default="00:05:00", help="walltime of the link")
     s.add_argument("--margin", type=int, default=60,

@@ -1,5 +1,7 @@
 """A cluster's settings: sites/<name>.toml (sites/template.toml documents
-every key), and the environment its `[environment] setup` lines leave.
+every key), and the environment its setup lines leave: `[environment]
+setup` for every link, then `[engines.<engine>] setup` for the MD engine a
+run asks for.
 """
 
 import os
@@ -19,6 +21,9 @@ SITE_KEYS: dict[str, dict[str, type]] = {
     "slurm": {"partition": str, "cores_per_node": int, "max_walltime": str},
     "environment": {"setup": str},
 }
+# The keys of each `[engines.<name>]` table: one per MD engine the site
+# provides, under a name the user picks the engine by (e.g. "gromacs").
+ENGINE_KEYS: dict[str, type] = {"setup": str}
 # The keys every site file sets; the others are optional.
 REQUIRED_SITE_KEYS = {"slurm": {"partition", "cores_per_node"}}
 # How an error message names a value's type: TOML's names.
@@ -28,27 +33,40 @@ TOML_TYPE_NAMES = {str: "a string", int: "an integer"}
 CORES_OVERRIDE_VARIABLE = "GUTSRUN_CORES"
 
 
+def check_table(path: Path, table: str, values: Any, keys: dict[str, type]) -> None:
+    """Raise SiteError unless `values`, the site file's [`table`], is a table
+    whose keys and value types are those in `keys`."""
+    if not isinstance(values, dict):
+        raise SiteError(f"{path}: {table} is not a table; write [{table}] above its keys")
+    if unknown := set(values) - set(keys):
+        raise SiteError(f"{path}: unknown in [{table}]: {', '.join(sorted(unknown))}")
+    for key, value in values.items():
+        # `type() is`, not isinstance(): TOML's true is a bool, and a bool is an int.
+        if type(value) is not keys[key]:
+            raise SiteError(f"{path}: [{table}] {key} = {value!r} is not "
+                            f"{TOML_TYPE_NAMES[keys[key]]}")
+
+
 def checked_site_file(path: Path) -> dict[str, dict[str, Any]]:
     """The tables of the site file at `path`. Raises SiteError if it is not
-    valid TOML, if a table, a key or a value's type is not in SITE_KEYS, if
-    a required key is missing, or if `cores_per_node` is below 1."""
+    valid TOML, if a table, a key or a value's type is not in SITE_KEYS (or
+    ENGINE_KEYS, for each [engines.<name>]), if a required key is missing,
+    or if `cores_per_node` is below 1."""
     try:
         data = tomllib.loads(path.read_text())
     except tomllib.TOMLDecodeError as e:
         raise SiteError(f"{path}: not valid TOML: {e}") from None
     for table, values in data.items():
-        if table not in SITE_KEYS:
+        if table == "engines":
+            if not isinstance(values, dict):
+                raise SiteError(f"{path}: engines is not a table; write [engines.<name>] "
+                                "above each engine's keys")
+            for engine, keys in values.items():
+                check_table(path, f"engines.{engine}", keys, ENGINE_KEYS)
+        elif table in SITE_KEYS:
+            check_table(path, table, values, SITE_KEYS[table])
+        else:
             raise SiteError(f"{path}: unknown table [{table}]")
-        if not isinstance(values, dict):
-            raise SiteError(f"{path}: {table} is not a table; write [{table}] above its keys")
-        if unknown := set(values) - set(SITE_KEYS[table]):
-            raise SiteError(f"{path}: unknown in [{table}]: {', '.join(sorted(unknown))}")
-        for key, value in values.items():
-            expected = SITE_KEYS[table][key]
-            # `type() is`, not isinstance(): TOML's true is a bool, and a bool is an int.
-            if type(value) is not expected:
-                raise SiteError(f"{path}: [{table}] {key} = {value!r} is not "
-                                f"{TOML_TYPE_NAMES[expected]}")
     for table, keys in REQUIRED_SITE_KEYS.items():
         if missing := keys - set(data.get(table, {})):
             raise SiteError(f"{path}: missing in [{table}]: {', '.join(sorted(missing))}")
@@ -60,7 +78,8 @@ def checked_site_file(path: Path) -> dict[str, dict[str, Any]]:
 class Site:
     """The settings of the site `name`, read from <root>/sites/<name>.toml.
     `cores` is `cores_per_node`, or the value of CORES_OVERRIDE_VARIABLE if
-    that is set."""
+    that is set. `engines` maps each engine the site provides to its setup
+    lines ("" if it needs none)."""
 
     def __init__(self, root: str | Path, name: str) -> None:
         path = Path(root) / "sites" / f"{name}.toml"
@@ -69,6 +88,7 @@ class Site:
             raise SiteError(f"no site {name!r}; known: {', '.join(known)} "
                             "(a new one starts as a copy of sites/template.toml)")
         data = checked_site_file(path)
+        self.name = name
         slurm = data["slurm"]
         self.partition: str = slurm["partition"]
         self.cores: int = slurm["cores_per_node"]
@@ -79,6 +99,19 @@ class Site:
             self.cores = int(override)
         self.max_walltime: str | None = slurm.get("max_walltime")
         self.setup: str | None = data.get("environment", {}).get("setup")
+        self.engines: dict[str, str] = {engine: values.get("setup", "")
+                                        for engine, values in data.get("engines", {}).items()}
+
+    def setup_lines(self, engine: str | None) -> str:
+        """What a link runs before anything else: `[environment] setup`, then
+        the setup of `engine` (none if None). Raises SiteError if the site
+        does not provide `engine`."""
+        if engine is not None and engine not in self.engines:
+            known = ", ".join(sorted(self.engines)) or "none"
+            raise SiteError(f"site {self.name!r} has no engine {engine!r} "
+                            f"([engines.{engine}] in sites/{self.name}.toml); it has: {known}")
+        parts = [self.setup or "", self.engines[engine] if engine is not None else ""]
+        return "\n".join(part.strip("\n") for part in parts if part.strip())
 
 
 def env_after_site_setup(setup: str, env: dict[str, str]) -> dict[str, str]:

@@ -1,7 +1,5 @@
-# Snellius, SURF, with LAMMPS (login nodes int*). What each key means, and
-# the other values it takes: sites/template.toml. Why there are two
-# Snellius site files: sites/snellius-gromacs.toml. Only [environment]
-# differs.
+# Snellius, SURF (login nodes int*). What each key means, and the other
+# values it takes: sites/template.toml.
 
 [slurm]
 # rome: 521 CPU nodes, billed per core (a whole node is 128 SBU per hour).
@@ -12,15 +10,30 @@ cores_per_node = 128
 # No max_walltime: Slurm enforces the partition's 5 days itself, and its
 # default of 5 minutes never applies because every link sets --time.
 
-[environment]
+# No [environment] setup: the venv's Python runs without a module.
+#
+# SURF's GROMACS and LAMMPS modules cannot be loaded together: LAMMPS is
+# only in the 2025 stack, built with foss-2024a; GROMACS 2024.3 is only in
+# the 2024 stack, and the 2025 stack's GROMACS 2025.2 needs foss-2025a,
+# which loading LAMMPS swaps out. A run sets up one engine.
+
+# SURF's EasyBuild GROMACS, 2024 stack. It provides gmx (thread-MPI) and
+# gmx_mpi.
+[engines.gromacs]
+setup = '''
+module load 2024
+module load GROMACS/2024.3-foss-2024a
+'''
+
 # SURF's EasyBuild LAMMPS (Kokkos build), 2025 stack, foss-2024a. It
-# provides lmp. The venv's Python runs without a module.
+# provides lmp.
 #
 # lmp is built with OpenMPI 5, and each move starts it as one process
 # without mpirun. With OpenMPI's defaults that start-up takes about 2.3 s
 # on a compute node (bench/time-lammps-move.sh; conda-forge's lmp on DAS-6:
 # 0.15 s), mostly waiting on UCX. Shared memory instead of UCX is enough
 # for one process, and for MPI within one node.
+[engines.lammps]
 setup = '''
 module load 2025
 module load LAMMPS/22Jul2025-foss-2024a-kokkos
