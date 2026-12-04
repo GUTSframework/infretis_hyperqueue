@@ -12,9 +12,15 @@ HQ_HOST_FILE) and starts a process on each of its nodes with srun, once
 without and once with `--overlap`; with `--command`, it also runs that
 command (e.g. an MPI program) through the same srun line, with `--overlap`.
 
-Results: <rundir>/result.json (the workers, the task's exit and its time)
-and <rundir>/task.out (what the task printed). The run directory is
-runs/<site>/<name>.
+Then it submits one single-node task per node, each asking for all of a
+worker's CPUs, so that every worker runs one. Each records its host and
+the signal mask of its worker. A task whose worker cannot reap it (SIGCHLD
+blocked; see gutsrun.clean_signals) never finishes: the probe gives up
+after SINGLE_TIMEOUT_SECONDS and says so.
+
+Results: <rundir>/result.json (the workers, each step's exit and time, and
+what the single-node tasks saw), <rundir>/task.out (what the multi-node
+task printed) and single-<n>.out. The run directory is runs/<site>/<name>.
 """
 
 import argparse
@@ -37,6 +43,7 @@ from gutsrun.chain import (
     setup_logging,
     start_chain,
 )
+from gutsrun.hq import count_resource
 from gutsrun.site import SiteError
 
 BENCH = Path(__file__).resolve().parent
@@ -44,6 +51,9 @@ BENCH = Path(__file__).resolve().parent
 # in the task may take: a step that Slurm keeps waiting ends at this limit.
 WORKERS_TIMEOUT_SECONDS = 120
 SRUN_TIMEOUT_SECONDS = 60
+# How long the single-node tasks may take; each finishes in well under a
+# second unless its worker does not see it exit.
+SINGLE_TIMEOUT_SECONDS = 60
 
 # The task. srun inherits the job's allocation from the worker's environment
 # (SLURM_JOB_ID and the rest). --ntasks: one process per node. The extra
@@ -67,6 +77,17 @@ if [ -n "$PROBE_COMMAND" ]; then
     timeout @TIMEOUT@ "${srun_line[@]}" --overlap $PROBE_COMMAND
     echo "exit $? after $SECONDS s"
 fi
+"""
+
+
+# A single-node task: its host, and the signal mask of its worker (the
+# task's parent) and its own.
+SINGLE_SCRIPT = """\
+#!/usr/bin/env bash
+echo "host $(hostname)"
+echo "parent $(ps -o comm= -p "$PPID")"
+echo "worker $(grep ^SigBlk /proc/$PPID/status)"
+echo "task $(grep ^SigBlk /proc/self/status)"
 """
 
 
@@ -123,10 +144,35 @@ def run(rundir: Path, nodes: int, command: str) -> int:
         "submit_exit": done.returncode,
         "submit_output": (done.stdout + done.stderr).strip(),
         "seconds": round(time.monotonic() - started, 1),
+        "single_node": single_node_tasks(rundir, workers),
     }
     (rundir / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
-    return done.returncode
+    return done.returncode or int(result["single_node"]["exit"] != 0)
+
+
+def single_node_tasks(rundir: Path, workers: list[dict]) -> dict:
+    """One task per worker, each with all of a worker's CPUs; what each saw."""
+    script = rundir / "single.sh"
+    script.write_text(SINGLE_SCRIPT)
+    script.chmod(0o755)
+    cpus = min(count_resource(w, "cpus") for w in workers)
+    started = time.monotonic()
+    try:
+        done = subprocess.run(["hq", "submit", "--array", f"1-{len(workers)}", "--cpus", str(cpus),
+                               "--wait", "--stdout", str(rundir / "single-%{TASK_ID}.out"),
+                               "--stderr", str(rundir / "single-%{TASK_ID}.err"), "--",
+                               str(script)],
+                              capture_output=True, text=True, timeout=SINGLE_TIMEOUT_SECONDS)
+        exit_code, output = done.returncode, (done.stdout + done.stderr).strip()
+    except subprocess.TimeoutExpired:
+        subprocess.run(["hq", "job", "cancel", "last"], capture_output=True)
+        exit_code, output = -1, f"not finished after {SINGLE_TIMEOUT_SECONDS} s; cancelled"
+    tasks = {}
+    for path in sorted(rundir.glob("single-*.out")):
+        tasks[path.stem] = path.read_text().strip().splitlines()
+    return {"cpus": cpus, "exit": exit_code, "output": output,
+            "seconds": round(time.monotonic() - started, 1), "tasks": tasks}
 
 
 def start(args: argparse.Namespace) -> None:
