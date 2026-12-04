@@ -9,8 +9,12 @@ as for any workload. The workload, `MultiNode`, waits until all workers have
 joined, then submits one task with `hq submit --nodes <nodes>` and waits for
 it. The task records what HQ gives it (HQ_NUM_NODES, HQ_NODE_FILE,
 HQ_HOST_FILE) and starts a process on each of its nodes with srun, once
-without and once with `--overlap`; with `--command`, it also runs that
-command (e.g. an MPI program) through the same srun line, with `--overlap`.
+without and once with `--overlap --mem=0`; with `--command`, it also runs
+that command (e.g. an MPI program) through the same srun line, with
+`--overlap --mem=0`. Without `--overlap`, the step waits for the CPUs that
+the workers' step holds. Without `--mem=0`, srun asks for the memory in the
+job's SLURM_MEM_PER_CPU (set on Snellius), which an overlapping step is
+not granted; `--mem=0` asks for all the memory the job has free.
 
 Then it submits one single-node task per node, each asking for all of a
 worker's CPUs, so that every worker runs one. Each records its host and
@@ -65,16 +69,16 @@ echo "HQ_NUM_NODES=$HQ_NUM_NODES"
 echo "== HQ_NODE_FILE ($HQ_NODE_FILE)"; cat "$HQ_NODE_FILE"
 echo "== HQ_HOST_FILE ($HQ_HOST_FILE)"; cat "$HQ_HOST_FILE"
 srun_line=(srun --nodefile="$HQ_NODE_FILE" --nodes="$HQ_NUM_NODES" --ntasks="$HQ_NUM_NODES")
-for extra in "" "--overlap"; do
+for extra in "" "--overlap --mem=0"; do
     echo "== srun $extra hostname"
     SECONDS=0
     timeout @TIMEOUT@ "${srun_line[@]}" $extra hostname
     echo "exit $? after $SECONDS s"
 done
 if [ -n "$PROBE_COMMAND" ]; then
-    echo "== srun --overlap $PROBE_COMMAND"
+    echo "== srun --overlap --mem=0 $PROBE_COMMAND"
     SECONDS=0
-    timeout @TIMEOUT@ "${srun_line[@]}" --overlap $PROBE_COMMAND
+    timeout @TIMEOUT@ "${srun_line[@]}" --overlap --mem=0 $PROBE_COMMAND
     echo "exit $? after $SECONDS s"
 fi
 """
