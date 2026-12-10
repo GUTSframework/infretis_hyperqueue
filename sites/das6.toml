@@ -25,6 +25,8 @@ export LD_LIBRARY_PATH="/cm/local/apps/cuda-driver/libs/current/lib64${LD_LIBRAR
 # The [environment] PATH above already has both engines, and infretis's
 # ASE engine runs in the venv's Python, so none needs setup lines of its
 # own. Listed because a run may use only the engines its site lists.
+# No mpi: conda-forge's GROMACS here is thread-MPI only, so a GROMACS move
+# runs on one node.
 [engines.gromacs]
 
 [engines.lammps]

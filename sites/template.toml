@@ -42,3 +42,17 @@ cores_per_node = 24
 # between clusters (`module avail` or `module spider <name>` lists them).
 # Default: none, for an engine already on PATH.
 # setup = "module load GROMACS"
+
+# GROMACS only. The MPI build of GROMACS, which runs a move on several
+# nodes (the run's nodes_per_task) under srun; the run's own [engine] gmx
+# still runs grompp and the rest. Default: none, and a move runs on one
+# node.
+# mpi = "gmx_mpi"
+
+# GROMACS only. Threads per rank: a move on more cores than this runs as
+# that many ranks of ntomp threads (and a move on several nodes as
+# cores_per_node / ntomp ranks per node). Usually the cores of one NUMA
+# domain (`lscpu | grep NUMA`). The run's own ntomp overrides it.
+# Default: none, and a move on one node runs as one rank with a thread
+# per core.
+# ntomp = 16

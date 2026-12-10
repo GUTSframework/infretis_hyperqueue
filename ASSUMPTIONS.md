@@ -7,7 +7,7 @@ What this repo takes as given. If one turns out wrong, update this file
 
 | What | Pin | Used for | Why this version |
 |---|---|---|---|
-| infretis | GUTS fork, branch `guts`, git `e2bee91`: upstream `a42e039` (main, 2026-05-26; reports version 2026.1.1) plus thirteen changes meant for upstream | the simulation | PyPI 2026.1.1 and `main` differ in move physics; infentory installs from `main` (the code and the measurements name one version). The changes: restarts from the run's seed, atomic `restart.toml`, no busy spin, an import-order bug, seeded ASE velocities, the `executor_factory` hook, workers that stop their MD program on SIGTERM, worker logs by pin without shared state, a graceful stop on SIGTERM/SIGINT, GROMACS's shared inputs written once at setup, a finished run refused before setup changes it, no unread task failures at a stop, and the mdrun command from `GUTSRUN_MDRUN` without `wmdrun` |
+| infretis | GUTS fork, branch `guts`, git `d8c5580`: upstream `a42e039` (main, 2026-05-26; reports version 2026.1.1) plus fourteen changes meant for upstream | the simulation | PyPI 2026.1.1 and `main` differ in move physics; infentory installs from `main` (the code and the measurements name one version). The changes: restarts from the run's seed, atomic `restart.toml`, no busy spin, an import-order bug, seeded ASE velocities, the `executor_factory` hook, workers that stop their MD program on SIGTERM, worker logs by pin without shared state, a graceful stop on SIGTERM/SIGINT, GROMACS's shared inputs written once at setup, a finished run refused before setup changes it, no unread task failures at a stop, and the mdrun command from `GUTSRUN_MDRUN` without `wmdrun`, with environment variables expanded |
 | inftools | git `ca33eae` (main, 2026-09-25) | `inft infinit` makes initial paths (`puckering`); `inft wham` is the usual analysis of a run | `main` at the time; nothing newer needed |
 | Python | 3.12 | everything | numpy 1.26.4 has no wheels for 3.13 |
 | numpy | 1.26.4 | infretis | infretis pins numpy below 2 (`^1.21.2`) |
@@ -33,7 +33,9 @@ Exact Python package versions: `requirements-lock.txt`.
   nothing gutsrun-specific. The launcher adds only checks for this run
   (`wmdrun` under HQ, the infretis it needs).
 - Tasks carry paths and indices, never data.
-- One node per MD move; HQ multi-node tasks are experimental.
+- One node per MD move, except GROMACS moves with `nodes_per_task`: each
+  is an HQ multi-node task (experimental in HQ) that starts `mpi` under
+  srun on its nodes.
 
 ## DAS-6 (development)
 
@@ -97,6 +99,13 @@ its admins.
   (client and server must match), so we bring our own binary
   (`scripts/get-hq.sh`) and run the server inside each job; the module is
   not used.
+- A `rome` node has 8 NUMA domains of 16 cores, so `ntomp = 16` in
+  `sites/snellius.toml` gives one GROMACS rank per domain. Not checked on
+  a node yet: `lscpu | grep NUMA` there shows it.
+- `gmx_mpi` (`GROMACS/2024.3-foss-2024a`) runs across two `rome` nodes as
+  one HQ multi-node task inside a gutsrun link, started with `srun
+  --overlap --mem=0 --nodefile=$HQ_NODE_FILE` from the task
+  (`bench/multinode.py`, 2026-12-04).
 
 ## Examples (infentory, local clone `0640581`)
 

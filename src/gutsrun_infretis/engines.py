@@ -2,12 +2,26 @@
 GROMACS mdrun command it builds for each move. Used by `submit` (to check
 and show it) and by the launcher (to run it); imports no infretis.
 
-Without `[runner] wmdrun`, the launcher passes each move the command
-
-    <gmx> mdrun -ntmpi 1 -ntomp <cores_per_task> <mdrun_flags>
-
+Without `[runner] wmdrun`, the launcher passes each move its mdrun command
 in MDRUN_VARIABLE, which the GUTS fork of infretis reads (`set_mdrun` in
-its GROMACS engine). `<gmx>` is the run's `[engine] gmx`.
+its GROMACS engine), and expands environment variables in. A move on
+`cores_per_task` cores of one node runs
+
+    <gmx> mdrun -ntmpi <ranks> -ntomp <threads> <mdrun_flags>
+
+as thread-MPI ranks: one rank with a thread per core, or, with `ntomp`
+and more cores than that, cores / ntomp ranks of ntomp threads each.
+`<gmx>` is the run's `[engine] gmx`. A move on `nodes_per_task` whole
+nodes runs the site's MPI build of GROMACS (`mpi`) under srun, with
+cores_per_node / ntomp ranks per node:
+
+    srun --nodefile=$HQ_NODE_FILE --nodes=<nodes> --ntasks=<ranks>
+         --cpus-per-task=<ntomp> --overlap --mem=0 <mpi> mdrun -ntomp <ntomp> <mdrun_flags>
+
+HQ_NODE_FILE lists the nodes HQ gave the move. --overlap: the HQ workers'
+own srun step holds the CPUs of the job's other nodes. --mem=0: without
+it, srun asks for the job's SLURM_MEM_PER_CPU (set on Snellius), which a
+step that overlaps is not granted.
 """
 
 import re
@@ -70,12 +84,55 @@ def check_mdrun_flags(flags: str) -> None:
                              "from cores_per_task, and HQ places the moves")
 
 
-def mdrun_command(gmx: str, cores: int, flags: str | None) -> str:
-    """The mdrun command of a move on `cores` cores: one thread-MPI rank
-    with a thread per core, then the user's `flags`. Raises ValueError if
-    `flags` has a flag gutsrun sets itself."""
-    command = f"{gmx} mdrun -ntmpi 1 -ntomp {cores}"
+def check_multinode(tables: dict[str, dict[str, Any]], config: dict[str, Any]) -> None:
+    """Raise ValueError unless gutsrun can run the moves of this config on
+    several nodes each: it builds that command for GROMACS only, and not
+    when the user wrote their own in wmdrun."""
+    if others := sorted({t["class"] for t in tables.values()} - {"gromacs"}):
+        raise ValueError(f"nodes_per_task is set, but the run uses {', '.join(others)}: "
+                         "gutsrun runs only GROMACS moves on several nodes")
+    if uses_wmdrun(config):
+        raise ValueError("nodes_per_task is set, and the run has [runner] wmdrun; drop "
+                         "wmdrun to have gutsrun build the srun command")
+
+
+def mdrun_command(gmx: str, cores: int, flags: str | None, ntomp: int | None = None,
+                  nodes: int | None = None, mpi: str | None = None,
+                  cores_per_node: int | None = None) -> tuple[str, int]:
+    """The mdrun command of a move, then the user's `flags`, and the
+    threads per rank, which OMP_NUM_THREADS must equal (GROMACS aborts
+    otherwise). Without `nodes`: on `cores` cores of one node, as
+    thread-MPI ranks of `gmx`. With `nodes`: on that many whole nodes of
+    `cores_per_node` cores, as MPI ranks of `mpi` under srun; `cores` is
+    then not used. Raises ValueError if `flags` has a flag gutsrun sets
+    itself, or if the cores do not split into ranks of `ntomp` threads."""
     if flags:
         check_mdrun_flags(flags)
+    if nodes is None:
+        if ntomp is None or cores <= ntomp:
+            ranks, threads = 1, cores
+        elif cores % ntomp:
+            raise ValueError(f"cores_per_task is {cores}, which does not split into "
+                             f"ranks of ntomp = {ntomp} threads")
+        else:
+            ranks, threads = cores // ntomp, ntomp
+        command = f"{gmx} mdrun -ntmpi {ranks} -ntomp {threads}"
+    else:
+        if mpi is None:
+            raise ValueError("nodes_per_task is set, but the site names no MPI build of "
+                             "GROMACS: add mpi (e.g. mpi = \"gmx_mpi\") to its "
+                             "[engines.gromacs]")
+        if ntomp is None:
+            raise ValueError("nodes_per_task is set, but neither the site's "
+                             "[engines.gromacs] nor the run sets ntomp, the threads "
+                             "per MPI rank")
+        if cores_per_node is None or cores_per_node % ntomp:
+            raise ValueError(f"a node has {cores_per_node} cores, which do not split "
+                             f"into ranks of ntomp = {ntomp} threads")
+        threads = ntomp
+        ranks = nodes * cores_per_node // ntomp
+        command = (f"srun --nodefile=$HQ_NODE_FILE --nodes={nodes} --ntasks={ranks} "
+                   f"--cpus-per-task={ntomp} --overlap --mem=0 {mpi} mdrun -ntomp {ntomp}")
+    if flags:
         command += f" {flags}"
-    return command
+    return command, threads

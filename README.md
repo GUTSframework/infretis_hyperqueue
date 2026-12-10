@@ -108,7 +108,9 @@ time = "00:14:00"      # walltime per link (not set: the site's max_walltime)
 margin = 90            # seconds before the walltime that SIGTERM comes
 cores_per_task = 1     # cores per infretis move, i.e. per MD engine call
 gpus_per_task = 0      # GPUs per infretis move
-nodes = 1              # nodes per link, each with an HQ worker on all its cores
+# nodes_per_task = 2   # or: whole nodes per GROMACS move, instead of cores_per_task
+ntomp = 16             # GROMACS threads per rank (not set: the site's)
+nodes = 1              # nodes per link (not set: as many as the workers fill)
 constraint = "A4000"   # node features the links need, e.g. a GPU type
 time_request = "30m"   # start a move only if its link has this much time left
 mdrun_flags = "-nb gpu" # added to each GROMACS move's mdrun command (see below)
@@ -127,25 +129,49 @@ classes of the engines the run uses (`[engine] class`, or each engine
 `ensemble_engines` names), read from `restart.toml` once there is one,
 else from `infretis.toml`. The site file must list each of them, or
 `submit` refuses the run.
-More nodes only help if infretis has more `workers` than one node's cores
-hold (`workers` × `cores_per_task` > the site's `cores_per_node`).
+Then the workers (`[runner] workers`), the cores or nodes per move, and
+the nodes per link. Unless you set `nodes`, a link gets as many nodes as
+the workers fill with moves: `workers` × `nodes_per_task`, or enough nodes
+for `workers` moves of `cores_per_task` cores each. Fewer is refused; more
+gets a warning, as the extra nodes idle (unless the moves need their GPUs:
+the derived number counts cores only).
 If no node of a link has `cores_per_task` cores and `gpus_per_task`
 GPUs, the link stops after about a minute, with the reason in
 `.gutsrun/link<n>-<job>.out`, instead of idling until its walltime.
 
 For GROMACS, leave `wmdrun` out of `[runner]`: each move then runs
-`<gmx> mdrun -ntmpi 1 -ntomp <cores_per_task> <mdrun_flags>`, with `gmx`
-from `infretis.toml`'s `[engine]`, and `submit` shows that command.
+`<gmx> mdrun -ntmpi <ranks> -ntomp <threads> <mdrun_flags>`, with `gmx`
+from `infretis.toml`'s `[engine]`, and `submit` shows that command. A
+move on `cores_per_task` cores runs as one thread-MPI rank, or, with more
+cores than `ntomp`, as ranks of `ntomp` threads each (cores not divisible
+by `ntomp` are refused). `ntomp` comes from the site's
+`[engines.gromacs]` unless you set it.
+
+With `nodes_per_task`, each move runs on that many whole nodes: the
+site's MPI build of GROMACS (`[engines.gromacs] mpi`, e.g. `gmx_mpi`)
+under `srun`, as `cores_per_node / ntomp` ranks per node:
+
+```
+srun --nodefile=$HQ_NODE_FILE --nodes=2 --ntasks=16 --cpus-per-task=16 --overlap --mem=0 gmx_mpi mdrun -ntomp 16
+```
+
+`gmx` still runs `grompp` and the rest. `cores_per_task` and
+`gpus_per_task` do not go with it (a move has all of its nodes), and a
+small system may not split into that many ranks: raise `ntomp` to get
+fewer. Only GROMACS moves run on several nodes, and only where the site
+names `mpi` (Snellius, not DAS-6).
+
 `mdrun_flags` holds GROMACS's tuning flags (e.g. `-nb gpu -notunepme`);
 it may not set ranks, threads or pinning, which follow from
-`cores_per_task` and where HQ places the move. On the command line, give
+`cores_per_task` or `nodes_per_task` and where HQ places the move. On the command line, give
 it as one argument: `--mdrun-flags="-nb gpu"`. A `wmdrun` you write is
 still used, and checked rather than rewritten: every command must give
 `-ntmpi` and `-ntomp`, whose product is `cores_per_task`, and no pinning
 flags (`-pin on`, `-pinoffset`, `-pinstride`). The launcher refuses any
-other `wmdrun`, and `mdrun_flags` together with one. Each link logs the
-version of the GROMACS or LAMMPS program the run calls, in
-`gutsrun.log`, and stops if it does not start.
+other `wmdrun`, and `mdrun_flags`, `ntomp` or `nodes_per_task` together
+with one. Each link logs the version of the GROMACS or LAMMPS program the
+run calls (and of `mpi`), in `gutsrun.log`, and stops if it does not
+start.
 `time_request` keeps HQ from starting a move that its link would cut off
 at the walltime; the move waits for the next link instead. Set it to about
 your longest move plus `margin`. `hq task explain <job> <task>` (with

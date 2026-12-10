@@ -21,8 +21,16 @@ the run uses (`[engine] class`, and those `ensemble_engines` names). The
 site file must have an `[engines.<class>]` table for each.
 
 A GROMACS run needs no `[runner] wmdrun`: without one, each move runs
-`<gmx> mdrun -ntmpi 1 -ntomp <cores_per_task> <mdrun_flags>`, with `gmx`
-from infretis.toml's `[engine]`. `submit` shows the command.
+`<gmx> mdrun -ntmpi <ranks> -ntomp <threads> <mdrun_flags>` on
+`cores_per_task` cores, with `gmx` from infretis.toml's `[engine]`; or,
+with `nodes_per_task`, the site's MPI build of GROMACS under srun, on
+that many whole nodes (`gutsrun_infretis.engines`). `submit` shows the
+command.
+
+Unless `nodes` is set, each link gets as many nodes as infretis.toml's
+`[runner] workers` fill with moves: workers × nodes_per_task, or enough
+nodes for every worker's move of cores_per_task cores. A `nodes` that is
+fewer is refused.
 
 Settings come from gutsrun.toml in the run directory if there is one
 (keys below), and the command line overrides them. The chain's own files,
@@ -55,7 +63,13 @@ from gutsrun.chain import (
     stop_chain,
 )
 from gutsrun.site import Site, SiteError
-from gutsrun_infretis.engines import gromacs_binary, mdrun_command, used_engines, uses_wmdrun
+from gutsrun_infretis.engines import (
+    check_multinode,
+    gromacs_binary,
+    mdrun_command,
+    used_engines,
+    uses_wmdrun,
+)
 from gutsrun_infretis.workload import InfretisRun
 
 EXIT_ACTIVE = 10  # `status`: some job of the chain is still queued or running
@@ -81,11 +95,17 @@ class Config:
                                "max_walltime)")
     links: int | None = setting("most links, a cap on the whole chain")
     margin: int | None = setting("seconds before the walltime that SIGTERM is asked for")
-    nodes: int | None = setting("nodes per link, each with an HQ worker on all its cores")
+    nodes: int | None = setting("nodes per link, each with an HQ worker on all its cores "
+                                "(default: as many as the run's workers fill with moves)")
     constraint: str | None = setting("Slurm node features the link's nodes must have, e.g. "
                                      "a GPU type such as A4000 (sbatch --constraint; not "
                                      "set: any node)")
     cores_per_task: int | None = setting("cores per infretis move, i.e. per MD engine call")
+    nodes_per_task: int | None = setting("whole nodes per infretis move, for GROMACS without "
+                                         "wmdrun, instead of cores_per_task (not set: a move "
+                                         "runs on one node)")
+    ntomp: int | None = setting("GROMACS threads per rank, for moves on more cores than "
+                                "that (default: the site's [engines.gromacs] ntomp)")
     gpus_per_task: int | None = setting("GPUs per infretis move")
     time_request: str | None = setting("start a move only on a worker with this much time "
                                        "left in its link, e.g. 30m: about the longest move "
@@ -98,9 +118,10 @@ class Config:
 SETTINGS = [f.name for f in dataclasses.fields(Config)]  # gutsrun.toml's keys
 # How make_spec uses each setting: every one is in exactly one group
 # (tests/test_chain.py checks this).
-CHAIN_SETTINGS = ["links", "margin", "nodes", "constraint"]  # passed on to ChainSpec
-WORKLOAD_SETTINGS = [f.name for f in dataclasses.fields(InfretisRun)]  # to InfretisRun
-SPECIAL_SETTINGS = ["site", "name", "time"]  # each with its own rule in make_spec
+CHAIN_SETTINGS = ["links", "margin", "constraint"]  # passed on to ChainSpec
+WORKLOAD_SETTINGS = [f.name for f in dataclasses.fields(InfretisRun)  # to InfretisRun
+                     if f.name in SETTINGS]
+SPECIAL_SETTINGS = ["site", "name", "time", "nodes"]  # each with its own rule in make_spec
 
 CONFIG_HELP = {f.name: f.metadata["help"] for f in dataclasses.fields(Config)}
 # `int | None` -> int: what a setting's value must be when it is set.
@@ -149,28 +170,55 @@ def read_run_config(rundir: Path) -> tuple[dict[str, Any], str]:
 
 
 def mdrun_summary(gmx: str | None, config: dict[str, Any], config_name: str,
-                  run: InfretisRun, flags_source: str) -> str | None:
+                  run: InfretisRun, site: Site, sources: dict[str, str]) -> str | None:
     """`submit`'s line on each move's GROMACS command, or None for a run
-    without GROMACS (`gmx` None). Raises ChainError if gutsrun cannot run
-    it as set."""
+    without GROMACS (`gmx` None). `run` has the run's ntomp and the site's
+    mpi filled in, and `sources` says where each setting came from. Raises
+    ChainError if gutsrun cannot run it as set."""
     if gmx is None:
-        if run.mdrun_flags:
-            raise ChainError("mdrun_flags is set, but the run has no GROMACS engine")
+        for key in ["mdrun_flags", "ntomp"]:
+            if getattr(run, key):
+                raise ChainError(f"{key} is set, but the run has no GROMACS engine")
         return None
     if uses_wmdrun(config):
-        if run.mdrun_flags:
-            raise ChainError(f"mdrun_flags is set, and {config_name} has [runner] wmdrun; "
-                             "drop wmdrun to have gutsrun build the command, or put the "
-                             "flags in wmdrun")
+        for key in ["mdrun_flags", "ntomp"]:
+            if getattr(run, key):  # set by the user: the site's ntomp is not used here
+                raise ChainError(f"{key} is set, and {config_name} has [runner] wmdrun; "
+                                 "drop wmdrun to have gutsrun build the command, or put "
+                                 "the flags in wmdrun")
         return f"mdrun per move: {config_name}'s wmdrun (checked when the link starts)"
     try:
-        command = mdrun_command(gmx, run.cores_per_task, run.mdrun_flags)
+        command, _ = mdrun_command(gmx, run.cores_per_task, run.mdrun_flags, run.ntomp,
+                                   run.nodes_per_task, run.mdrun_mpi, site.cores)
     except ValueError as e:
         raise ChainError(str(e)) from None
-    sources = f"gmx from {config_name}"
-    if run.mdrun_flags:
-        sources += f", mdrun_flags {flags_source}"
-    return f"mdrun per move: {command} ({sources})"
+    used = [f"gmx from {config_name}"] if run.nodes_per_task is None else []
+    if run.mdrun_mpi:
+        used.append(f"mpi from sites/{site.name}.toml")
+    used += [f"{key} {sources[key]}" for key in ["ntomp", "mdrun_flags"] if getattr(run, key)]
+    return f"mdrun per move: {command} ({', '.join(used)})"
+
+
+def run_workers(config: dict[str, Any], config_name: str) -> int:
+    """infretis's `[runner] workers`: how many moves run at once. Raises
+    ChainError if it is missing (infretis needs it) or not a positive
+    integer."""
+    workers = config.get("runner", {}).get("workers")
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ChainError(f"{config_name}: [runner] workers must be a positive integer, "
+                         "the number of moves that run at once")
+    return workers
+
+
+def nodes_needed(run: InfretisRun, workers: int, cores_per_node: int) -> tuple[int, str]:
+    """The nodes per link that `workers` moves fill, and how that number
+    came about."""
+    if run.nodes_per_task:
+        return workers * run.nodes_per_task, (f"{workers} workers × {run.nodes_per_task} "
+                                              "nodes per move")
+    per_node = cores_per_node // run.cores_per_task
+    return -(-workers // per_node), (f"{workers} workers, {per_node} moves of "
+                                     f"{run.cores_per_task} cores per node of {cores_per_node}")
 
 
 def make_spec(rundir: Path, options: Config,
@@ -200,7 +248,16 @@ def make_spec(rundir: Path, options: Config,
         return {k: getattr(config, k) for k in keys if getattr(config, k) is not None}
 
     run = InfretisRun(**chosen(WORKLOAD_SETTINGS))
-    if run.cores_per_task > site.cores:
+    for key in ["nodes", "nodes_per_task", "ntomp"]:
+        if (value := getattr(config, key)) is not None and value < 1:
+            raise ChainError(f"{key} is {value}; it must be at least 1")
+    if run.nodes_per_task is not None:
+        # A multi-node HQ task asks for whole workers and nothing else.
+        for key in ["cores_per_task", "gpus_per_task"]:
+            if getattr(config, key) is not None:
+                raise ChainError(f"{key} and nodes_per_task are both set; a move on "
+                                 "several nodes has all of each node's cores and GPUs")
+    elif run.cores_per_task > site.cores:
         # HQ would hold every move: no worker has that many cores.
         raise ChainError(f"cores_per_task is {run.cores_per_task}, but a node of "
                          f"{config.site} has {site.cores} cores (cores_per_node); no move "
@@ -226,20 +283,51 @@ def make_spec(rundir: Path, options: Config,
     try:
         tables = used_engines(run_config)
         gmx = gromacs_binary(tables)
+        if run.nodes_per_task is not None:
+            check_multinode(tables, run_config)
     except ValueError as e:
         raise ChainError(f"{rundir / config_name}: {e}") from None
     engines = sorted({table["class"] for table in tables.values()})
     setup = site.setup_lines(engines)  # the site has each engine, and they load together
+    workers = run_workers(run_config, config_name)
+
+    # The site's GROMACS settings, for the command gutsrun builds.
+    sources = {key: origin(key) for key in ["ntomp", "mdrun_flags"]}
+    if gmx is not None and not uses_wmdrun(run_config):
+        gromacs = site.engine_settings.get("gromacs", {})
+        if run.ntomp is None and "ntomp" in gromacs:
+            run.ntomp, sources["ntomp"] = gromacs["ntomp"], f"from sites/{site.name}.toml"
+        if run.nodes_per_task is not None:
+            run.mdrun_mpi = gromacs.get("mpi")
+    mdrun = mdrun_summary(gmx, run_config, config_name, run, site, sources)
+
+    needed, why = nodes_needed(run, workers, site.cores)
+    if config.nodes is None:
+        nodes, nodes_source = needed, f"derived: {why}"
+    elif config.nodes < needed:
+        raise ChainError(f"nodes is {config.nodes}, but the moves need {needed} ({why}); "
+                         "leave nodes out to get that, or lower [runner] workers")
+    else:
+        nodes, nodes_source = config.nodes, origin("nodes")
+
     summary = [f"walltime per link: {time} ({source})",
                f"engines: {', '.join(engines)} (from {config_name})",
-               f"cores per move: {run.cores_per_task} ({origin('cores_per_task')})"]
-    if mdrun := mdrun_summary(gmx, run_config, config_name, run, origin("mdrun_flags")):
+               f"workers: {workers} (from {config_name})"]
+    if run.nodes_per_task is None:
+        summary.append(f"cores per move: {run.cores_per_task} ({origin('cores_per_task')})")
+    else:
+        summary.append(f"nodes per move: {run.nodes_per_task} ({origin('nodes_per_task')})")
+    summary.append(f"nodes per link: {nodes} ({nodes_source})")
+    if nodes > needed:
+        summary.append(f"warning: the moves fill {needed} of the {nodes} nodes ({why}); "
+                       "the others idle, unless the moves need their GPUs")
+    if mdrun:
         summary.append(mdrun)
     summary.append(f"site setup (sites/{config.site}.toml):" if setup else "site setup: none")
     summary += [f"  {line}" for line in setup.splitlines()]
     spec = ChainSpec(rundir=str(rundir), site=config.site, name=config.name or rundir.name,
                      workload="gutsrun_infretis.workload:InfretisRun", time=time, args=asdict(run),
-                     engines=engines, root=str(root), **chosen(CHAIN_SETTINGS))
+                     engines=engines, root=str(root), nodes=nodes, **chosen(CHAIN_SETTINGS))
     return spec, summary
 
 

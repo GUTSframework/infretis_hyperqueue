@@ -218,6 +218,8 @@ def test_the_snellius_engines_are_set_up_alone():
     (SITE + "[engines.gromacs]\nmodule = 'x'\n", "unknown in \\[engines.gromacs\\]: module"),
     (SITE + "[engines.gromacs]\nsetup = 1\n", "\\[engines.gromacs\\] setup = 1 is not a string"),
     (SITE + "[engines]\ngromacs = 'module load x'\n", "engines.gromacs is not a table"),
+    (SITE + "[engines.gromacs]\nntomp = 0\n", "\\[engines.gromacs\\] ntomp must be at least 1"),
+    (SITE + "[engines.gromacs]\nmpi = 1\n", "\\[engines.gromacs\\] mpi = 1 is not a string"),
     ("engines = 1\n" + SITE, "engines is not a table"),
 ])
 def test_site_refusals(project, text, error):
@@ -239,8 +241,16 @@ def test_the_cores_override_variable(project, monkeypatch):
         Site(project.root, "test")
 
 
-# A run directory's infretis.toml, for the checks `submit` makes: an engine.
-ASE_RUN = "[engine]\nclass = 'ase'\n"
+# A run directory's infretis.toml, for the checks `submit` makes: the
+# workers and an engine.
+ASE_RUN = "[runner]\nworkers = 1\n[engine]\nclass = 'ase'\n"
+
+
+def with_workers(config: str, workers: int = 1) -> str:
+    """An infretis config with `[runner] workers` added, which `submit` needs."""
+    if "[runner]\n" in config:
+        return config.replace("[runner]\n", f"[runner]\nworkers = {workers}\n", 1)
+    return f"[runner]\nworkers = {workers}\n{config}"
 
 ENGINES = """
 [environment]
@@ -697,6 +707,10 @@ def test_infretis_progress_and_argv(tmp_path):
         "--time-request", "30m"]
     assert InfretisRun(gpus_per_task=1).argv("py", tmp_path)[-2:] == [
         "--gpus-per-task", "1"]
+    # A move on several nodes: no cores per move.
+    multinode = InfretisRun(nodes_per_task=2, ntomp=16, mdrun_mpi="gmx_mpi")
+    assert multinode.argv("py", tmp_path)[5:] == [
+        "--nodes-per-task", "2", "--ntomp", "16", "--mdrun-mpi", "gmx_mpi"]
     (tmp_path / "restart.toml").write_text("[current]\ncstep = ")
     with pytest.raises(StateError, match="does not parse"):
         run.progress(tmp_path)
@@ -726,12 +740,18 @@ def test_submit_reads_gutsrun_toml_and_the_command_line(project, monkeypatch, ca
     assert (spec.links, spec.name, spec.time) == (5, "run", "00:15:00")  # the site's limit
     assert (spec.nodes, spec.constraint) == (3, "A4000")
     assert spec.args == {"cores_per_task": 2, "gpus_per_task": 1, "time_request": "30m",
-                         "mdrun_flags": None}
+                         "mdrun_flags": None, "nodes_per_task": None, "ntomp": None,
+                         "mdrun_mpi": None}
     assert spec.workload == "gutsrun_infretis.workload:InfretisRun"
     assert spec.engines == ["ase"]
     assert summary == ["walltime per link: 00:15:00 (max_walltime 00:15:00 in sites/test.toml)",
                        "engines: ase (from infretis.toml)",
+                       "workers: 1 (from infretis.toml)",
                        "cores per move: 2 (from gutsrun.toml)",
+                       "nodes per link: 3 (from gutsrun.toml)",
+                       "warning: the moves fill 1 of the 3 nodes (1 workers, 1 moves of 2 "
+                       "cores per node of 2); the others idle, unless the moves need their "
+                       "GPUs",
                        "site setup: none"]
 
     lines = cli.describe_submit(spec)
@@ -749,7 +769,9 @@ def test_submit_reads_gutsrun_toml_and_the_command_line(project, monkeypatch, ca
     assert capsys.readouterr().out.startswith(
         "walltime per link: 00:20:00 (from gutsrun.toml)\n"
         "engines: ase (from infretis.toml)\n"
+        "workers: 1 (from infretis.toml)\n"
         "cores per move: 1 (default)\n"
+        "nodes per link: 1 (derived: 1 workers, 2 moves of 1 cores per node of 2)\n"
         "site setup: none\n")
 
 
@@ -760,7 +782,7 @@ def test_submit_takes_the_engines_from_the_runs_config(project):
     (rundir / "gutsrun.toml").write_text('site = "test"\n')
 
     def engines(config: str) -> tuple[list[str], str]:
-        (rundir / "infretis.toml").write_text(config)
+        (rundir / "infretis.toml").write_text(with_workers(config))
         spec, summary = cli.make_spec(rundir, cli.Config(), root=project.root)
         return spec.engines, summary[1].partition("(from ")[2].rstrip(")")
 
@@ -775,7 +797,7 @@ def test_submit_takes_the_engines_from_the_runs_config(project):
                "[engine0]\nclass = 'ase'\n")
     assert engines(quantis) == (["ase", "gromacs"], "infretis.toml")
     # Once there is a restart.toml, the next link runs from it.
-    (rundir / "restart.toml").write_text("[engine]\nclass = 'ase'\n")
+    (rundir / "restart.toml").write_text(ASE_RUN)
     assert engines("[engine]\nclass = 'gromacs'\ngmx = 'gmx'\n") == (["ase"], "restart.toml")
     (rundir / "restart.toml").unlink()
 
@@ -798,7 +820,7 @@ def test_submit_builds_and_checks_the_mdrun_command(project):
     gromacs = "[engine]\nclass = 'gromacs'\ngmx = 'gmx_d'\n"
 
     def mdrun(config: str, **options) -> str | None:
-        (rundir / "infretis.toml").write_text(config)
+        (rundir / "infretis.toml").write_text(with_workers(config))
         _, summary = cli.make_spec(rundir, cli.Config(**options), root=project.root)
         return next((line for line in summary if line.startswith("mdrun")), None)
 
@@ -829,6 +851,115 @@ def test_submit_builds_and_checks_the_mdrun_command(project):
               + "[e1]\nclass = 'gromacs'\ngmx = 'gmx'\n")
 
 
+GROMACS_RUN = "[engine]\nclass = 'gromacs'\ngmx = 'gmx'\n"
+
+
+def test_submit_derives_the_nodes_from_the_workers(project):
+    rundir = project.rundir
+    path = project.root / "sites" / "test.toml"  # 2 cores per node
+    path.write_text(path.read_text() + "[engines.gromacs]\n[engines.ase]\n")
+    (rundir / "gutsrun.toml").write_text('site = "test"\n')
+
+    def nodes(workers: int, **options) -> tuple[int, list[str]]:
+        (rundir / "infretis.toml").write_text(with_workers(GROMACS_RUN, workers))
+        spec, summary = cli.make_spec(rundir, cli.Config(**options), root=project.root)
+        return spec.nodes, [line for line in summary if "node" in line]
+
+    assert nodes(4) == (2, ["nodes per link: 2 (derived: 4 workers, 2 moves of 1 cores "
+                            "per node of 2)"])
+    assert nodes(3)[0] == 2  # two moves of 1 core per node
+    assert nodes(3, cores_per_task=2)[0] == 3  # one move of 2 cores per node
+    assert nodes(1, cores_per_task=2, nodes=1) == (1, ["nodes per link: 1 (from --nodes)"])
+    assert nodes(1, nodes=2)[1][1].startswith("warning: the moves fill 1 of the 2 nodes")
+    with pytest.raises(ChainError, match=r"nodes is 2, but the moves need 3 \(3 workers"):
+        nodes(3, cores_per_task=2, nodes=2)
+    for workers in ["", "[runner]\nworkers = 0\n", "[runner]\nworkers = true\n"]:
+        (rundir / "infretis.toml").write_text(workers + GROMACS_RUN)
+        with pytest.raises(ChainError, match="workers must be a positive integer"):
+            cli.make_spec(rundir, cli.Config(), root=project.root)
+
+
+def test_submit_uses_the_sites_ntomp_and_the_runs(project):
+    rundir = project.rundir
+    path = project.root / "sites" / "test.toml"
+    path.write_text(path.read_text().replace("cores_per_node = 2", "cores_per_node = 32")
+                    + "[engines.gromacs]\nntomp = 8\n[engines.ase]\n")
+    (rundir / "gutsrun.toml").write_text('site = "test"\n')
+
+    def mdrun(config: str = GROMACS_RUN, **options) -> tuple[str, int | None]:
+        (rundir / "infretis.toml").write_text(with_workers(config))
+        spec, summary = cli.make_spec(rundir, cli.Config(**options), root=project.root)
+        return next(line for line in summary if line.startswith("mdrun")), spec.args["ntomp"]
+
+    assert mdrun(cores_per_task=4) == (
+        "mdrun per move: gmx mdrun -ntmpi 1 -ntomp 4 (gmx from infretis.toml, ntomp from "
+        "sites/test.toml)", 8)
+    assert mdrun(cores_per_task=16)[0].startswith("mdrun per move: gmx mdrun -ntmpi 2 -ntomp 8")
+    assert mdrun(cores_per_task=16, ntomp=16) == (
+        "mdrun per move: gmx mdrun -ntmpi 1 -ntomp 16 (gmx from infretis.toml, ntomp from "
+        "--ntomp)", 16)
+    with pytest.raises(ChainError, match="cores_per_task is 12, which does not split into "
+                                         "ranks of ntomp = 8"):
+        mdrun(cores_per_task=12)
+    # The site's ntomp is for the command gutsrun builds; the user's is refused without one.
+    wmdrun = "[runner]\nwmdrun = ['gmx mdrun -ntmpi 1 -ntomp 1']\n" + GROMACS_RUN
+    assert mdrun(wmdrun) == ("mdrun per move: infretis.toml's wmdrun (checked when the link "
+                             "starts)", None)
+    with pytest.raises(ChainError, match="ntomp is set, and infretis.toml has"):
+        mdrun(wmdrun, ntomp=4)
+    with pytest.raises(ChainError, match="ntomp is set, but the run has no GROMACS"):
+        mdrun("[engine]\nclass = 'ase'\n", ntomp=4)
+    with pytest.raises(ChainError, match="ntomp is 0; it must be at least 1"):
+        mdrun(ntomp=0)
+
+
+def test_submit_runs_moves_on_several_nodes(project):
+    rundir = project.rundir
+    path = project.root / "sites" / "test.toml"
+    site = path.read_text().replace("cores_per_node = 2", "cores_per_node = 128")
+    path.write_text(site + "[engines.gromacs]\nmpi = 'gmx_mpi'\nntomp = 16\n"
+                    "[engines.lammps]\n")
+    (rundir / "gutsrun.toml").write_text('site = "test"\nnodes_per_task = 2\n')
+    (rundir / "infretis.toml").write_text(with_workers(GROMACS_RUN, 3))
+
+    spec, summary = cli.make_spec(rundir, cli.Config(mdrun_flags="-nb gpu"), root=project.root)
+    assert spec.nodes == 6
+    assert spec.args | {"time_request": None} == {
+        "cores_per_task": 1, "gpus_per_task": 0, "time_request": None, "mdrun_flags": "-nb gpu",
+        "nodes_per_task": 2, "ntomp": 16, "mdrun_mpi": "gmx_mpi"}
+    assert summary[2:6] == [
+        "workers: 3 (from infretis.toml)",
+        "nodes per move: 2 (from gutsrun.toml)",
+        "nodes per link: 6 (derived: 3 workers × 2 nodes per move)",
+        "mdrun per move: srun --nodefile=$HQ_NODE_FILE --nodes=2 --ntasks=16 "
+        "--cpus-per-task=16 --overlap --mem=0 gmx_mpi mdrun -ntomp 16 -nb gpu "
+        "(mpi from sites/test.toml, ntomp from sites/test.toml, mdrun_flags from "
+        "--mdrun-flags)"]
+    assert spec.args["ntomp"] == 16
+    _, summary = cli.make_spec(rundir, cli.Config(ntomp=64), root=project.root)
+    assert "--ntasks=4 --cpus-per-task=64" in summary[5]
+
+    def refused(error: str, config: str = GROMACS_RUN, site_tables: str | None = None,
+                **options) -> None:
+        if site_tables is not None:
+            path.write_text(site + site_tables)
+        (rundir / "infretis.toml").write_text(with_workers(config))
+        with pytest.raises(ChainError, match=error):
+            cli.make_spec(rundir, cli.Config(**options), root=project.root)
+
+    refused("cores_per_task and nodes_per_task are both set", cores_per_task=4)
+    refused("gpus_per_task and nodes_per_task are both set", gpus_per_task=1)
+    refused("nodes_per_task is 0", nodes_per_task=0)
+    refused("the run uses lammps: gutsrun runs only GROMACS moves on several nodes",
+            "[engine]\nclass = 'lammps'\nlmp = 'lmp'\n")
+    refused("has \\[runner\\] wmdrun; drop wmdrun to have gutsrun build the srun command",
+            "[runner]\nwmdrun = ['gmx mdrun']\n" + GROMACS_RUN)
+    refused("which do not split into ranks of ntomp = 48", ntomp=48)
+    refused("the site names no MPI build of GROMACS", site_tables="[engines.gromacs]\nntomp = 16\n")
+    refused("neither the site's \\[engines.gromacs\\] nor the run sets ntomp",
+            site_tables="[engines.gromacs]\nmpi = 'gmx_mpi'\n")
+
+
 def test_unset_settings_take_the_defaults_of_spec_and_infretisrun(project):
     rundir = project.rundir
     (rundir / "infretis.toml").write_text(ASE_RUN)
@@ -837,8 +968,9 @@ def test_unset_settings_take_the_defaults_of_spec_and_infretisrun(project):
     (rundir / "gutsrun.toml").write_text('site = "test"\ntime = "00:10:00"\n')
     spec, _ = cli.make_spec(rundir, cli.Config(), root=project.root)
     defaults = {f.name: f.default for f in dataclasses.fields(ChainSpec)}
-    assert (spec.links, spec.margin, spec.nodes, spec.constraint) == (
-        defaults["links"], defaults["margin"], defaults["nodes"], defaults["constraint"])
+    assert (spec.links, spec.margin, spec.constraint) == (
+        defaults["links"], defaults["margin"], defaults["constraint"])
+    assert spec.nodes == 1  # derived: one worker
     assert spec.args == dataclasses.asdict(InfretisRun())
     assert f"(default: {defaults['margin']})" in cli.setting_help("margin")
     assert cli.setting_help("cores_per_task").endswith("(default: 1)")
@@ -853,6 +985,8 @@ def test_every_setting_is_in_exactly_one_group():
     # A setting in no group would be accepted and then ignored by make_spec.
     groups = cli.CHAIN_SETTINGS + cli.WORKLOAD_SETTINGS + cli.SPECIAL_SETTINGS
     assert sorted(groups) == sorted(cli.SETTINGS)
+    # The one field of InfretisRun that is no setting: submit takes it from the site.
+    assert {f.name for f in dataclasses.fields(InfretisRun)} - set(cli.SETTINGS) == {"mdrun_mpi"}
     assert set(cli.CONFIG_TYPES.values()) == {int, str}
 
 

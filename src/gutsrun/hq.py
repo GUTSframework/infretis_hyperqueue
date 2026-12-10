@@ -326,12 +326,17 @@ class HQBackend:
 
     def submit(self, task_id: str, argv: list[str], res: Resources, stdout: str,
                stderr: str) -> None:
-        args = ["--job", str(self.job), "--array", str(int(task_id)),
-                "--cpus", str(res.cores), "--task-dir",
+        args = ["--job", str(self.job), "--array", str(int(task_id)), "--task-dir",
                 "--stdout", stdout.format(instance="%{INSTANCE_ID}") + ":rm-if-finished",
                 "--stderr", stderr.format(instance="%{INSTANCE_ID}") + ":rm-if-finished"]
-        if res.gpus:
-            args += ["--resource", f"{self.gpu_resource}={res.gpus}"]
+        if res.nodes:
+            # A multi-node task asks for nothing else: HQ refuses --nodes
+            # with --cpus or --resource. It gets whole workers.
+            args += ["--nodes", str(res.nodes)]
+        else:
+            args += ["--cpus", str(res.cores)]
+            if res.gpus:
+                args += ["--resource", f"{self.gpu_resource}={res.gpus}"]
         if res.cwd:
             args += ["--cwd", res.cwd]
         for name, value in res.env.items():

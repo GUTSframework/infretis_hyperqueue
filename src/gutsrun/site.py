@@ -23,8 +23,9 @@ SITE_KEYS: dict[str, dict[str, type]] = {
 }
 # The keys of each `[engines.<name>]` table: one per MD engine the site
 # provides, named as the run's own config names the engine (for infretis,
-# its [engine] class, e.g. "gromacs").
-ENGINE_KEYS: dict[str, type] = {"setup": str}
+# its [engine] class, e.g. "gromacs"). `mpi` and `ntomp` are read by the
+# workload (gutsrun_infretis, for GROMACS); sites/template.toml says how.
+ENGINE_KEYS: dict[str, type] = {"setup": str, "mpi": str, "ntomp": int}
 # The keys every site file sets; the others are optional.
 REQUIRED_SITE_KEYS = {"slurm": {"partition", "cores_per_node"}}
 # How an error message names a value's type: TOML's names.
@@ -73,6 +74,9 @@ def checked_site_file(path: Path) -> dict[str, dict[str, Any]]:
             raise SiteError(f"{path}: missing in [{table}]: {', '.join(sorted(missing))}")
     if data["slurm"]["cores_per_node"] < 1:
         raise SiteError(f"{path}: [slurm] cores_per_node must be at least 1")
+    for engine, keys in data.get("engines", {}).items():
+        if keys.get("ntomp", 1) < 1:
+            raise SiteError(f"{path}: [engines.{engine}] ntomp must be at least 1")
     return data
 
 
@@ -80,7 +84,7 @@ class Site:
     """The settings of the site `name`, read from <root>/sites/<name>.toml.
     `cores` is `cores_per_node`, or the value of CORES_OVERRIDE_VARIABLE if
     that is set. `engines` maps each engine the site provides to its setup
-    lines ("" if it needs none)."""
+    lines ("" if it needs none), and `engine_settings` to its whole table."""
 
     def __init__(self, root: str | Path, name: str) -> None:
         path = Path(root) / "sites" / f"{name}.toml"
@@ -100,8 +104,9 @@ class Site:
             self.cores = int(override)
         self.max_walltime: str | None = slurm.get("max_walltime")
         self.setup: str | None = data.get("environment", {}).get("setup")
+        self.engine_settings: dict[str, dict[str, Any]] = data.get("engines", {})
         self.engines: dict[str, str] = {engine: values.get("setup", "")
-                                        for engine, values in data.get("engines", {}).items()}
+                                        for engine, values in self.engine_settings.items()}
 
     def setup_lines(self, engines: list[str]) -> str:
         """What a link runs before anything else: `[environment] setup`, then

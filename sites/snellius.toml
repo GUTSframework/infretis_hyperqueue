@@ -19,12 +19,16 @@ cores_per_node = 128
 # setup lines, so a run using both is refused at submit.
 
 # SURF's EasyBuild GROMACS, 2024 stack. It provides gmx (thread-MPI) and
-# gmx_mpi.
+# gmx_mpi, which ran across two rome nodes under srun from an HQ task.
 [engines.gromacs]
 setup = '''
 module load 2024
 module load GROMACS/2024.3-foss-2024a
 '''
+mpi = "gmx_mpi"
+# 16 threads per rank: one NUMA domain of a rome node, if the node has 8
+# of 16 cores each (ASSUMPTIONS.md; not checked on a node yet).
+ntomp = 16
 
 # SURF's EasyBuild LAMMPS (Kokkos build), 2025 stack, foss-2024a. It
 # provides lmp.

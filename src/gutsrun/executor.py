@@ -10,7 +10,7 @@ Differences:
 - Calls, arguments and results must pickle by reference, as with the
   spawn start method; functions defined in `__main__` do not.
 - `submit(..., resource_dict={...})` sets one call's resources
-  (cores, gpus, cwd, env), as in executorlib.
+  (cores, gpus, cwd, env, nodes), as in executorlib.
 - A call that raises fails its future with TaskFailed, whose message ends
   with the task's traceback (about 2 KiB of it; all of it is in the task's
   stderr log, which is kept), not with the call's own exception.
@@ -76,6 +76,11 @@ class Resources:
     gpus: int = 0
     cwd: str | None = None
     env: dict[str, str] = field(default_factory=dict)
+    # Whole nodes, for a task that starts its own processes on each (e.g.
+    # with srun); `cores` and `gpus` are then not used: the task has all
+    # of each node. HQ gives the task's process, on the first of its nodes,
+    # their list in $HQ_NODE_FILE. 0: a task on `cores` cores of one node.
+    nodes: int = 0
 
     @classmethod
     def from_dict(cls, resource_dict: dict[str, Any] | None,
@@ -84,7 +89,7 @@ class Resources:
         replaced (`env` is merged). Never `default` itself: callers change
         what they get."""
         resource_dict = resource_dict or {}
-        unknown = set(resource_dict) - {"cores", "gpus", "cwd", "env"}
+        unknown = set(resource_dict) - {"cores", "gpus", "cwd", "env", "nodes"}
         if unknown:
             raise ValueError(f"unknown resource keys: {sorted(unknown)}")
         return cls(
@@ -92,6 +97,7 @@ class Resources:
             gpus=resource_dict.get("gpus", default.gpus),
             cwd=resource_dict.get("cwd", default.cwd),
             env={**default.env, **resource_dict.get("env", {})},
+            nodes=resource_dict.get("nodes", default.nodes),
         )
 
 
@@ -125,7 +131,7 @@ class TaskExecutor(Executor):
     - `max_workers`: informational, for code that reads it; the backend
       limits how many tasks run at once.
     - `initializer(*initargs)`: runs in the task process before every call.
-    - `resource_dict`: default resources per call (cores, gpus, cwd, env);
+    - `resource_dict`: default resources per call (cores, gpus, cwd, env, nodes);
       `submit(..., resource_dict=...)` overrides them for one call.
     - `python`: the interpreter tasks run with.
     - `poll_interval_seconds`: time between asking the backend which tasks

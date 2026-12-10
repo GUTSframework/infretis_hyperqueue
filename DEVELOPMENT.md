@@ -269,7 +269,8 @@ SIGTERM/SIGINT (after the result it is recording, `restart.toml` last),
 and a refused setup (a finished run included) says why on stderr; without
 `wmdrun`, a GROMACS move takes its mdrun command from `GUTSRUN_MDRUN`,
 which the launcher sets for each task (`gutsrun_infretis/engines.py`),
-else `<gmx> mdrun`. The launcher adds a check of a `wmdrun` the user
+with environment variables expanded in the task (a multi-node move's
+srun names `$HQ_NODE_FILE`), else `<gmx> mdrun`. The launcher adds a check of a `wmdrun` the user
 wrote: no pinning flags (HQ places the
 tasks), both `-ntmpi` and `-ntomp` (without one, GROMACS sizes it from
 all of the node's cores), `-ntmpi` × `-ntomp` equal to
@@ -277,8 +278,12 @@ all of the node's cores), `-ntmpi` × `-ntomp` equal to
 that fails it is refused, not rewritten. Each move's `OMP_NUM_THREADS` is set to
 `-ntomp`, so `-ntmpi 2 -ntomp 4` runs a move as two thread-MPI ranks of
 four threads each. At start, it waits up to a minute for an HQ worker
-with `--cores-per-task` CPUs and `--gpus-per-task` GPUs, and exits if
-none connects: HQ would hold every move until the walltime. It also
+with `--cores-per-task` CPUs and `--gpus-per-task` GPUs, or with
+`--nodes-per-task`, for that many workers, and exits if they do not
+connect: HQ would hold every move until the walltime. A move on several
+nodes is an HQ task with `--nodes` and no other resource (HQ refuses the
+two together); its workers must be in one HQ group, which the workers of
+one Slurm job are. It also
 refuses an infretis that pip
 installed from another commit than the pin (one installed from a local
 directory records no commit, and only gets a warning). The fork's other

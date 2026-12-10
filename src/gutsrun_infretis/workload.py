@@ -13,12 +13,16 @@ from gutsrun.chain import RunProgress, StateError
 @dataclass
 class InfretisRun:
     """The infretis workload: the gutsrun launcher with HQ. Its fields are
-    the defaults of the settings of the same name (see `Config`)."""
+    the defaults of the settings of the same name (see `Config`), except
+    `mdrun_mpi`, which `submit` takes from the site file."""
 
     cores_per_task: int = 1
     gpus_per_task: int = 0
     time_request: str | None = None
     mdrun_flags: str | None = None
+    nodes_per_task: int | None = None
+    ntomp: int | None = None
+    mdrun_mpi: str | None = None  # the site's [engines.gromacs] mpi
 
     @property
     def needs_hq(self) -> bool:
@@ -44,12 +48,19 @@ class InfretisRun:
         """The launcher, from restart.toml once there is one, else from
         infretis.toml."""
         inp = "restart.toml" if (rundir / "restart.toml").exists() else "infretis.toml"
-        argv = [python, "-m", "gutsrun_infretis.launcher", "-i", inp,
-                "--cores-per-task", str(self.cores_per_task)]
+        argv = [python, "-m", "gutsrun_infretis.launcher", "-i", inp]
+        if self.nodes_per_task:
+            argv += ["--nodes-per-task", str(self.nodes_per_task)]
+        else:
+            argv += ["--cores-per-task", str(self.cores_per_task)]
         if self.gpus_per_task:
             argv += ["--gpus-per-task", str(self.gpus_per_task)]
         if self.time_request:
             argv += ["--time-request", self.time_request]
+        if self.ntomp:
+            argv += ["--ntomp", str(self.ntomp)]
+        if self.mdrun_mpi:
+            argv += ["--mdrun-mpi", self.mdrun_mpi]
         if self.mdrun_flags:
             # One argument: argparse would take a value of its own that
             # starts with "-" for an option.

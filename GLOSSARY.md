@@ -44,7 +44,8 @@ they fit together is at the end.
 - **`wmdrun`**: infretis's list of MD run commands, one per pin (e.g.
   `gmx mdrun -ntmpi 1 -ntomp 2`). GROMACS uses it; LAMMPS ignores the values.
   Optional under gutsrun: without it, gutsrun builds each move's GROMACS
-  command from `cores_per_task` and `mdrun_flags`.
+  command from `cores_per_task` (or `nodes_per_task`), `ntomp` and
+  `mdrun_flags`.
 - **`restart.toml`**: infretis's record of the run: the step reached,
   the current paths, the moves in flight. The only state that crosses
   from one link to the next.
@@ -62,8 +63,15 @@ they fit together is at the end.
   all its tasks.
 - **HQ task**: one process on one worker, with the cores it asked for
   (`cores_per_task`). Here: one move. If its worker crashes, HQ reruns it
-  as a new instance.
+  as a new instance. A multi-node task (`nodes_per_task`) has whole
+  workers instead, one per node; its process runs on the first and starts
+  the others' with srun, from the list in `HQ_NODE_FILE`.
 - **`cores_per_task`**: cores per move, i.e. per MD engine call.
+- **`nodes_per_task`**: whole nodes per GROMACS move, run with the site's
+  MPI build of GROMACS under srun.
+- **`ntomp`**: GROMACS's threads per rank (`-ntomp`). A move on more cores
+  than that runs as several ranks; the site sets a default, usually one
+  NUMA domain.
 - **`time_request`**: HQ starts a task only on a worker with at least this
   much time left in its link (off by default).
 - **Launcher**: `python -m gutsrun_infretis.launcher`, which runs

@@ -20,9 +20,10 @@ import pytest
 pytest.importorskip("infretis.setup", exc_type=ImportError)
 pytestmark = pytest.mark.hq
 
+import helpers  # noqa: E402
 from conftest import HQ_CPUS, wait_for  # noqa: E402
 
-from gutsrun import hq  # noqa: E402
+from gutsrun import TaskExecutor, hq  # noqa: E402
 from gutsrun_infretis.launcher import (  # noqa: E402
     EXIT_DONE,
     EXIT_REFUSED,
@@ -116,6 +117,29 @@ def test_check_workers(hq_cluster):
     check_workers(hq_cluster.hq, str(hq_cluster.dir), 1, 2, wait=0)
     with pytest.raises(SystemExit, match=rf"\({HQ_CPUS}, {detected}\), \({HQ_CPUS}, 2\)"):
         check_workers(hq_cluster.hq, str(hq_cluster.dir), 1, max(detected, 2) + 1, wait=0)
+
+
+def test_check_workers_for_moves_on_several_nodes(hq_cluster):
+    """A move on several nodes needs that many workers, one per node."""
+    with pytest.raises(SystemExit, match="--nodes-per-task is 2, but only 1 HQ workers"):
+        check_workers(hq_cluster.hq, str(hq_cluster.dir), 0, 0, nodes=2, wait=0)
+    hq_cluster.add_worker()
+    found = check_workers(hq_cluster.hq, str(hq_cluster.dir), 0, 0, nodes=2, wait=0)
+    assert [cpus for cpus, _ in found] == [HQ_CPUS, HQ_CPUS]
+
+
+def test_a_task_on_two_workers_gets_both(hq_cluster, tmp_path):
+    """`nodes` asks HQ for whole workers: the task, on the first, finds
+    them all in HQ_NODE_FILE."""
+    hq_cluster.add_worker()
+    ex = TaskExecutor(hq.HQBackend(hq_cluster.hq, hq_cluster.dir), tmp_path / "spool",
+                      resource_dict={"nodes": 2})
+    try:
+        assert ex.submit(helpers.env, "HQ_NUM_NODES").result(timeout=60) == "2"
+        node_file = ex.submit(helpers.env, "HQ_NODE_FILE").result(timeout=60)
+        assert node_file is not None
+    finally:
+        ex.shutdown()
 
 
 def fake_hq(tmp_path, body: str) -> str:
