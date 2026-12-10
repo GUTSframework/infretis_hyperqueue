@@ -111,6 +111,7 @@ gpus_per_task = 0      # GPUs per infretis move
 nodes = 1              # nodes per link, each with an HQ worker on all its cores
 constraint = "A4000"   # node features the links need, e.g. a GPU type
 time_request = "30m"   # start a move only if its link has this much time left
+mdrun_flags = "-nb gpu" # added to each GROMACS move's mdrun command (see below)
 name = "water-run-3"   # label in the Slurm job names (not set: the directory's name)
 ```
 
@@ -130,11 +131,21 @@ More nodes only help if infretis has more `workers` than one node's cores
 hold (`workers` × `cores_per_task` > the site's `cores_per_node`).
 If no node of a link has `cores_per_task` cores and `gpus_per_task`
 GPUs, the link stops after about a minute, with the reason in
-`.gutsrun/link<n>-<job>.out`, instead of idling until its walltime. For
-GROMACS, every `wmdrun` command must give `-ntmpi` and `-ntomp`, whose
-product is `cores_per_task`, and no pinning flags (`-pin on`,
-`-pinoffset`, `-pinstride`): HQ places the moves. The launcher refuses
-any other `wmdrun`.
+`.gutsrun/link<n>-<job>.out`, instead of idling until its walltime.
+
+For GROMACS, leave `wmdrun` out of `[runner]`: each move then runs
+`<gmx> mdrun -ntmpi 1 -ntomp <cores_per_task> <mdrun_flags>`, with `gmx`
+from `infretis.toml`'s `[engine]`, and `submit` shows that command.
+`mdrun_flags` holds GROMACS's tuning flags (e.g. `-nb gpu -notunepme`);
+it may not set ranks, threads or pinning, which follow from
+`cores_per_task` and where HQ places the move. On the command line, give
+it as one argument: `--mdrun-flags="-nb gpu"`. A `wmdrun` you write is
+still used, and checked rather than rewritten: every command must give
+`-ntmpi` and `-ntomp`, whose product is `cores_per_task`, and no pinning
+flags (`-pin on`, `-pinoffset`, `-pinstride`). The launcher refuses any
+other `wmdrun`, and `mdrun_flags` together with one. Each link logs the
+version of the GROMACS or LAMMPS program the run calls, in
+`gutsrun.log`, and stops if it does not start.
 `time_request` keeps HQ from starting a move that its link would cut off
 at the walltime; the move waits for the next link instead. Set it to about
 your longest move plus `margin`. `hq task explain <job> <task>` (with

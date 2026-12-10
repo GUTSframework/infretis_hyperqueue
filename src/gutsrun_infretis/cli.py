@@ -20,6 +20,10 @@ The MD engines whose setup each link runs are the classes of the engines
 the run uses (`[engine] class`, and those `ensemble_engines` names). The
 site file must have an `[engines.<class>]` table for each.
 
+A GROMACS run needs no `[runner] wmdrun`: without one, each move runs
+`<gmx> mdrun -ntmpi 1 -ntomp <cores_per_task> <mdrun_flags>`, with `gmx`
+from infretis.toml's `[engine]`. `submit` shows the command.
+
 Settings come from gutsrun.toml in the run directory if there is one
 (keys below), and the command line overrides them. The chain's own files,
 including each link's log, go to .gutsrun/ there.
@@ -51,6 +55,7 @@ from gutsrun.chain import (
     stop_chain,
 )
 from gutsrun.site import Site, SiteError
+from gutsrun_infretis.engines import gromacs_binary, mdrun_command, used_engines, uses_wmdrun
 from gutsrun_infretis.workload import InfretisRun
 
 EXIT_ACTIVE = 10  # `status`: some job of the chain is still queued or running
@@ -85,6 +90,9 @@ class Config:
     time_request: str | None = setting("start a move only on a worker with this much time "
                                        "left in its link, e.g. 30m: about the longest move "
                                        "plus `margin` (not set: any worker)")
+    mdrun_flags: str | None = setting("GROMACS mdrun flags added to each move's command, e.g. "
+                                      "\"-nb gpu\" (only without infretis.toml's wmdrun; on "
+                                      "the command line, --mdrun-flags=\"...\")")
 
 
 SETTINGS = [f.name for f in dataclasses.fields(Config)]  # gutsrun.toml's keys
@@ -128,34 +136,45 @@ def read_gutsrun_toml(rundir: Path) -> Config:
     return Config(**values)
 
 
-def run_engines(rundir: Path) -> tuple[list[str], str]:
-    """The classes of the MD engines the run in `rundir` uses, sorted, and
-    the file they were read from: restart.toml if there is one (the next
-    link runs from it), else infretis.toml. As infretis does, the run uses
-    the engines `[simulation] ensemble_engines` names, by default the one
-    named `engine`, and with `quantis` also `engine0`. Raises ChainError if
-    the file does not parse or an engine it uses has no class."""
+def read_run_config(rundir: Path) -> tuple[dict[str, Any], str]:
+    """The infretis config the next link runs from, and its file's name:
+    restart.toml if there is one, else infretis.toml. Raises ChainError if
+    it does not parse."""
     name = "restart.toml" if (rundir / "restart.toml").exists() else "infretis.toml"
     path = rundir / name
     try:
-        config = tomllib.loads(path.read_text())
+        return tomllib.loads(path.read_text()), name
     except tomllib.TOMLDecodeError as e:
         raise ChainError(f"{path}: not valid TOML: {e}") from None
-    simulation = config.get("simulation", {})
-    names = {n for ensemble in simulation.get("ensemble_engines", [["engine"]]) for n in ensemble}
-    if simulation.get("tis_set", {}).get("quantis") and "ensemble_engines" not in simulation:
-        names.add("engine0")
-    classes = set()
-    for engine in sorted(names):
-        table = config.get(engine)
-        if not isinstance(table, dict) or not isinstance(table.get("class"), str):
-            raise ChainError(f"{path}: the run uses the engine [{engine}], which has no class")
-        classes.add(table["class"])
-    return sorted(classes), name
+
+
+def mdrun_summary(gmx: str | None, config: dict[str, Any], config_name: str,
+                  run: InfretisRun, flags_source: str) -> str | None:
+    """`submit`'s line on each move's GROMACS command, or None for a run
+    without GROMACS (`gmx` None). Raises ChainError if gutsrun cannot run
+    it as set."""
+    if gmx is None:
+        if run.mdrun_flags:
+            raise ChainError("mdrun_flags is set, but the run has no GROMACS engine")
+        return None
+    if uses_wmdrun(config):
+        if run.mdrun_flags:
+            raise ChainError(f"mdrun_flags is set, and {config_name} has [runner] wmdrun; "
+                             "drop wmdrun to have gutsrun build the command, or put the "
+                             "flags in wmdrun")
+        return f"mdrun per move: {config_name}'s wmdrun (checked when the link starts)"
+    try:
+        command = mdrun_command(gmx, run.cores_per_task, run.mdrun_flags)
+    except ValueError as e:
+        raise ChainError(str(e)) from None
+    sources = f"gmx from {config_name}"
+    if run.mdrun_flags:
+        sources += f", mdrun_flags {flags_source}"
+    return f"mdrun per move: {command} ({sources})"
 
 
 def make_spec(rundir: Path, options: Config,
-              root: str | Path = ROOT) -> tuple[ChainSpec, str, str]:
+              root: str | Path = ROOT) -> tuple[ChainSpec, list[str]]:
     """Build the chain for the run in `rundir`.
 
     The settings come from `rundir`'s gutsrun.toml; those set in `options`
@@ -163,9 +182,8 @@ def make_spec(rundir: Path, options: Config,
     defaults. `root` is the gutsrun checkout, whose sites/ holds the site
     files.
 
-    Returns the chain, where its walltime came from (--time, gutsrun.toml or
-    the site's max_walltime) and the file its engines came from (see
-    `run_engines`), which `submit` prints.
+    Returns the chain, and a summary of it for `submit` to print: each
+    value that shapes the run, with where it came from.
     Raises ChainError if the run directory or the settings will not do."""
     rundir = rundir.resolve()
     if not (rundir / "infretis.toml").exists():
@@ -198,12 +216,31 @@ def make_spec(rundir: Path, options: Config,
             raise ChainError("no time: set `time` in gutsrun.toml or pass --time")
         time, source = limit, f"max_walltime {limit} in sites/{config.site}.toml"
 
-    engines, engine_source = run_engines(rundir)
-    site.setup_lines(engines)  # the site has each engine, and they load together
+    def origin(key: str) -> str:
+        """Where the setting `key` came from."""
+        if getattr(options, key) is not None:
+            return f"from --{key.replace('_', '-')}"
+        return "from gutsrun.toml" if getattr(from_file, key) is not None else "default"
+
+    run_config, config_name = read_run_config(rundir)
+    try:
+        tables = used_engines(run_config)
+        gmx = gromacs_binary(tables)
+    except ValueError as e:
+        raise ChainError(f"{rundir / config_name}: {e}") from None
+    engines = sorted({table["class"] for table in tables.values()})
+    setup = site.setup_lines(engines)  # the site has each engine, and they load together
+    summary = [f"walltime per link: {time} ({source})",
+               f"engines: {', '.join(engines)} (from {config_name})",
+               f"cores per move: {run.cores_per_task} ({origin('cores_per_task')})"]
+    if mdrun := mdrun_summary(gmx, run_config, config_name, run, origin("mdrun_flags")):
+        summary.append(mdrun)
+    summary.append(f"site setup (sites/{config.site}.toml):" if setup else "site setup: none")
+    summary += [f"  {line}" for line in setup.splitlines()]
     spec = ChainSpec(rundir=str(rundir), site=config.site, name=config.name or rundir.name,
                      workload="gutsrun_infretis.workload:InfretisRun", time=time, args=asdict(run),
                      engines=engines, root=str(root), **chosen(CHAIN_SETTINGS))
-    return spec, source, engine_source
+    return spec, summary
 
 
 def describe_submit(spec: ChainSpec) -> list[str]:
@@ -252,10 +289,9 @@ def main(argv: list[str] | None = None) -> None:
     setup_logging()
     try:
         if args.command == "submit":
-            spec, source, engine_source = make_spec(
+            spec, summary = make_spec(
                 args.rundir, Config(**{key: getattr(args, key) for key in SETTINGS}))
-            print(f"walltime per link: {spec.time} ({source})")
-            print(f"engines: {', '.join(spec.engines)} (from {engine_source})")
+            print(*summary, sep="\n")
             if args.check:
                 print(*describe_submit(spec), sep="\n")
             else:

@@ -18,6 +18,7 @@ class InfretisRun:
     cores_per_task: int = 1
     gpus_per_task: int = 0
     time_request: str | None = None
+    mdrun_flags: str | None = None
 
     @property
     def needs_hq(self) -> bool:
@@ -49,4 +50,8 @@ class InfretisRun:
             argv += ["--gpus-per-task", str(self.gpus_per_task)]
         if self.time_request:
             argv += ["--time-request", self.time_request]
+        if self.mdrun_flags:
+            # One argument: argparse would take a value of its own that
+            # starts with "-" for an option.
+            argv += [f"--mdrun-flags={self.mdrun_flags}"]
         return argv

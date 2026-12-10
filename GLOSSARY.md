@@ -43,6 +43,8 @@ they fit together is at the end.
   `worker{pin}.log`, and `wmdrun` has one entry per pin.
 - **`wmdrun`**: infretis's list of MD run commands, one per pin (e.g.
   `gmx mdrun -ntmpi 1 -ntomp 2`). GROMACS uses it; LAMMPS ignores the values.
+  Optional under gutsrun: without it, gutsrun builds each move's GROMACS
+  command from `cores_per_task` and `mdrun_flags`.
 - **`restart.toml`**: infretis's record of the run: the step reached,
   the current paths, the moves in flight. The only state that crosses
   from one link to the next.

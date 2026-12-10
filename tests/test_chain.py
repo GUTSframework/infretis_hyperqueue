@@ -722,13 +722,17 @@ def test_submit_reads_gutsrun_toml_and_the_command_line(project, monkeypatch, ca
         'gpus_per_task = 1\nconstraint = "A4000"\n')
     with pytest.raises(ChainError, match="cores_per_task is 3, but a node of test has 2 cores"):
         cli.make_spec(rundir, cli.Config(cores_per_task=3), root=project.root)
-    spec, source, engine_source = cli.make_spec(rundir, cli.Config(links=5), root=project.root)
+    spec, summary = cli.make_spec(rundir, cli.Config(links=5), root=project.root)
     assert (spec.links, spec.name, spec.time) == (5, "run", "00:15:00")  # the site's limit
-    assert source == "max_walltime 00:15:00 in sites/test.toml"
     assert (spec.nodes, spec.constraint) == (3, "A4000")
-    assert spec.args == {"cores_per_task": 2, "gpus_per_task": 1, "time_request": "30m"}
+    assert spec.args == {"cores_per_task": 2, "gpus_per_task": 1, "time_request": "30m",
+                         "mdrun_flags": None}
     assert spec.workload == "gutsrun_infretis.workload:InfretisRun"
-    assert (spec.engines, engine_source) == (["ase"], "infretis.toml")
+    assert spec.engines == ["ase"]
+    assert summary == ["walltime per link: 00:15:00 (max_walltime 00:15:00 in sites/test.toml)",
+                       "engines: ase (from infretis.toml)",
+                       "cores per move: 2 (from gutsrun.toml)",
+                       "site setup: none"]
 
     lines = cli.describe_submit(spec)
     assert lines[0] == "checks passed: run on test, not started (no restart.toml)"
@@ -736,14 +740,17 @@ def test_submit_reads_gutsrun_toml_and_the_command_line(project, monkeypatch, ca
     assert not spec.gutsrun_dir.exists() and project.calls("sbatch") == []  # nothing written
 
     (rundir / "gutsrun.toml").write_text('site = "test"\ntime = "00:20:00"\n')
-    assert cli.make_spec(rundir, cli.Config(), root=project.root)[1] == "from gutsrun.toml"
-    spec, source, _ = cli.make_spec(rundir, cli.Config(time="00:30:00"), root=project.root)
-    assert (spec.time, source) == ("00:30:00", "from --time")
+    assert cli.make_spec(rundir, cli.Config(), root=project.root)[1][0].endswith(
+        "(from gutsrun.toml)")
+    spec, summary = cli.make_spec(rundir, cli.Config(time="00:30:00"), root=project.root)
+    assert (spec.time, summary[0]) == ("00:30:00", "walltime per link: 00:30:00 (from --time)")
     monkeypatch.setattr(cli, "make_spec", functools.partial(cli.make_spec, root=project.root))
     cli.main(["submit", "--check", str(rundir)])
     assert capsys.readouterr().out.startswith(
         "walltime per link: 00:20:00 (from gutsrun.toml)\n"
-        "engines: ase (from infretis.toml)\n")
+        "engines: ase (from infretis.toml)\n"
+        "cores per move: 1 (default)\n"
+        "site setup: none\n")
 
 
 def test_submit_takes_the_engines_from_the_runs_config(project):
@@ -754,21 +761,22 @@ def test_submit_takes_the_engines_from_the_runs_config(project):
 
     def engines(config: str) -> tuple[list[str], str]:
         (rundir / "infretis.toml").write_text(config)
-        spec, _, source = cli.make_spec(rundir, cli.Config(), root=project.root)
-        return spec.engines, source
+        spec, summary = cli.make_spec(rundir, cli.Config(), root=project.root)
+        return spec.engines, summary[1].partition("(from ")[2].rstrip(")")
 
-    assert engines("[engine]\nclass = 'gromacs'\n") == (["gromacs"], "infretis.toml")
+    assert engines("[engine]\nclass = 'gromacs'\ngmx = 'gmx'\n") == (["gromacs"], "infretis.toml")
     # Every engine ensemble_engines names, and only those.
     mixed = ("[simulation]\nensemble_engines = [['e1'], ['e1', 'e2']]\n"
-             "[e1]\nclass = 'gromacs'\n[e2]\nclass = 'ase'\n[engine]\nclass = 'cp2k'\n")
+             "[e1]\nclass = 'gromacs'\ngmx = 'gmx'\n[e2]\nclass = 'ase'\n"
+             "[engine]\nclass = 'cp2k'\n")
     assert engines(mixed) == (["ase", "gromacs"], "infretis.toml")
     # quantis without ensemble_engines adds engine0, as infretis does.
-    quantis = ("[simulation.tis_set]\nquantis = true\n[engine]\nclass = 'gromacs'\n"
+    quantis = ("[simulation.tis_set]\nquantis = true\n[engine]\nclass = 'gromacs'\ngmx = 'gmx'\n"
                "[engine0]\nclass = 'ase'\n")
     assert engines(quantis) == (["ase", "gromacs"], "infretis.toml")
     # Once there is a restart.toml, the next link runs from it.
     (rundir / "restart.toml").write_text("[engine]\nclass = 'ase'\n")
-    assert engines("[engine]\nclass = 'gromacs'\n") == (["ase"], "restart.toml")
+    assert engines("[engine]\nclass = 'gromacs'\ngmx = 'gmx'\n") == (["ase"], "restart.toml")
     (rundir / "restart.toml").unlink()
 
     with pytest.raises(SiteError, match="has no engine 'cp2k'; add \\[engines.cp2k\\]"):
@@ -779,7 +787,46 @@ def test_submit_takes_the_engines_from_the_runs_config(project):
         engines("[engine\n")
     (rundir / "gutsrun.toml").write_text('site = "test"\nengine = "gromacs"\n')
     with pytest.raises(ChainError, match="unknown key 'engine'"):
-        engines("[engine]\nclass = 'gromacs'\n")
+        engines("[engine]\nclass = 'gromacs'\ngmx = 'gmx'\n")
+
+
+def test_submit_builds_and_checks_the_mdrun_command(project):
+    rundir = project.rundir
+    path = project.root / "sites" / "test.toml"
+    path.write_text(path.read_text() + "[engines.gromacs]\n[engines.ase]\n")
+    (rundir / "gutsrun.toml").write_text('site = "test"\ncores_per_task = 2\n')
+    gromacs = "[engine]\nclass = 'gromacs'\ngmx = 'gmx_d'\n"
+
+    def mdrun(config: str, **options) -> str | None:
+        (rundir / "infretis.toml").write_text(config)
+        _, summary = cli.make_spec(rundir, cli.Config(**options), root=project.root)
+        return next((line for line in summary if line.startswith("mdrun")), None)
+
+    assert mdrun(gromacs) == (
+        "mdrun per move: gmx_d mdrun -ntmpi 1 -ntomp 2 (gmx from infretis.toml)")
+    assert mdrun(gromacs, mdrun_flags="-nb gpu -notunepme") == (
+        "mdrun per move: gmx_d mdrun -ntmpi 1 -ntomp 2 -nb gpu -notunepme "
+        "(gmx from infretis.toml, mdrun_flags from --mdrun-flags)")
+    assert mdrun("[runner]\nwmdrun = ['gmx mdrun -ntmpi 1 -ntomp 2']\n" + gromacs) == (
+        "mdrun per move: infretis.toml's wmdrun (checked when the link starts)")
+    # Other engines' wmdrun placeholders are not GROMACS commands.
+    assert mdrun("[runner]\nwmdrun = [0, 0]\n" + gromacs) == mdrun(gromacs)
+    assert mdrun("[engine]\nclass = 'ase'\n") is None
+
+    for flags in ["-ntomp 4", "-nt 2", "-pin on", "-nb gpu -pinoffset 3"]:
+        with pytest.raises(ChainError, match=f"mdrun_flags has {flags.split()[-2]}"):
+            mdrun(gromacs, mdrun_flags=flags)
+    mdrun(gromacs, mdrun_flags="-notunepme -pinstrideX")  # not those flags
+    with pytest.raises(ChainError, match="has \\[runner\\] wmdrun"):
+        mdrun("[runner]\nwmdrun = ['gmx mdrun -ntmpi 1 -ntomp 2']\n" + gromacs,
+              mdrun_flags="-nb gpu")
+    with pytest.raises(ChainError, match="no GROMACS engine"):
+        mdrun("[engine]\nclass = 'ase'\n", mdrun_flags="-nb gpu")
+    with pytest.raises(ChainError, match="GROMACS engine without gmx"):
+        mdrun("[engine]\nclass = 'gromacs'\n")
+    with pytest.raises(ChainError, match="name different programs"):
+        mdrun("[simulation]\nensemble_engines = [['engine'], ['e1']]\n" + gromacs
+              + "[e1]\nclass = 'gromacs'\ngmx = 'gmx'\n")
 
 
 def test_unset_settings_take_the_defaults_of_spec_and_infretisrun(project):
@@ -788,7 +835,7 @@ def test_unset_settings_take_the_defaults_of_spec_and_infretisrun(project):
     site_file = project.root / "sites" / "test.toml"
     site_file.write_text(site_file.read_text() + "[engines.ase]\n")
     (rundir / "gutsrun.toml").write_text('site = "test"\ntime = "00:10:00"\n')
-    spec, _, _ = cli.make_spec(rundir, cli.Config(), root=project.root)
+    spec, _ = cli.make_spec(rundir, cli.Config(), root=project.root)
     defaults = {f.name: f.default for f in dataclasses.fields(ChainSpec)}
     assert (spec.links, spec.margin, spec.nodes, spec.constraint) == (
         defaults["links"], defaults["margin"], defaults["nodes"], defaults["constraint"])

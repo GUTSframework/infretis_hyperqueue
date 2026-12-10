@@ -266,8 +266,11 @@ shared GROMACS inputs alone (the parent writes them once at setup, and
 refuses engines that share an `input_path` with different settings) and
 stop their MD program on SIGTERM, infretis stops gracefully on
 SIGTERM/SIGINT (after the result it is recording, `restart.toml` last),
-and a refused setup (a finished run included) says why on stderr. The
-launcher adds a check of `wmdrun`: no pinning flags (HQ places the
+and a refused setup (a finished run included) says why on stderr; without
+`wmdrun`, a GROMACS move takes its mdrun command from `GUTSRUN_MDRUN`,
+which the launcher sets for each task (`gutsrun_infretis/engines.py`),
+else `<gmx> mdrun`. The launcher adds a check of a `wmdrun` the user
+wrote: no pinning flags (HQ places the
 tasks), both `-ntmpi` and `-ntomp` (without one, GROMACS sizes it from
 all of the node's cores), `-ntmpi` × `-ntomp` equal to
 `--cores-per-task`, and the same `-ntomp` in every command; a `wmdrun`

@@ -20,6 +20,10 @@ restart.toml atomically, it stops gracefully on SIGTERM and SIGINT, and it
 says why when it refuses to start. What the launcher adds, for this run
 only:
 
+- Without `[runner] wmdrun`, each GROMACS move runs `<gmx> mdrun -ntmpi 1
+  -ntomp <cores-per-task> <--mdrun-flags>`, passed in the task's
+  environment (`gutsrun_infretis.engines`), with OMP_NUM_THREADS set to
+  match.
 - A `wmdrun` with `-pin on|auto`/`-pinoffset`/`-pinstride` is refused
   (HQ places tasks, so fixed offsets would put moves on the same cores).
   So is a GROMACS command without both `-ntmpi` and `-ntomp` (GROMACS
@@ -28,6 +32,8 @@ only:
   `-ntomp`: HQ would set it to the task's cores, and GROMACS aborts when it
   differs from `-ntomp`. So `-ntmpi 2 -ntomp 4` runs a move as two
   thread-MPI ranks of four threads each, on 8 cores.
+- The version of each GROMACS or LAMMPS program the run calls goes to
+  the log; the launcher exits if one does not start.
 - `--time-request` (e.g. 30m) keeps a worker from starting a
   move unless it has that much time left. Off by default; set it to about
   the longest move plus the chain's SIGTERM margin.
@@ -52,6 +58,7 @@ import logging
 import os
 import re
 import signal
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -65,9 +72,16 @@ from infretis.setup import setup_config
 from gutsrun import TaskExecutor, hq
 from gutsrun.chain import ROOT
 from gutsrun.executor import Backend
+from gutsrun_infretis.engines import (
+    MDRUN_VARIABLE,
+    gromacs_binary,
+    mdrun_command,
+    used_engines,
+    uses_wmdrun,
+)
 from gutsrun_infretis.workload import InfretisRun
 
-TESTED_COMMIT = "2502487"  # the fork's commit in requirements.txt
+TESTED_COMMIT = "e2bee91"  # the fork's commit in requirements.txt
 EXIT_DONE, EXIT_STOPPED, EXIT_REFUSED = 0, 3, 4
 # How long to wait for an HQ worker with enough CPUs and GPUs to connect.
 WORKER_CHECK_TIMEOUT_SECONDS = 60
@@ -203,6 +217,32 @@ def check_wmdrun(wmdrun: list[object], cores: int) -> int | None:
     return threads.pop() if threads else None
 
 
+def engine_programs(config: dict[str, Any]) -> dict[str, str]:
+    """The GROMACS and LAMMPS programs the run calls, by engine class."""
+    tables = used_engines(config).values()
+    keys = {"gromacs": "gmx", "lammps": "lmp"}  # infretis's key for each class's program
+    return {t["class"]: t[keys[t["class"]]] for t in tables
+            if t["class"] in keys and isinstance(t.get(keys[t["class"]]), str)}
+
+
+def log_engine_versions(programs: dict[str, str]) -> None:
+    """Log the version of each of `programs` (class: program), as they
+    report it: the build and version are what vary unnoticed between
+    sites. Exit if one does not start: every move would fail."""
+    for engine, program in programs.items():
+        argv = [program, "--version"] if engine == "gromacs" else [program, "-h"]
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            sys.exit(f"the {engine} program {program!r} does not start ({e}); check "
+                     "[engine] in the infretis config and the site's setup")
+        lines = [line.strip() for line in done.stdout.splitlines() if line.strip()]
+        if engine == "gromacs":
+            # "GROMACS version:    2026.3", among other build details.
+            lines = [line for line in lines if line.startswith("GROMACS version")]
+        log.info("%s: %s", program, lines[0] if lines else f"no version (exit {done.returncode})")
+
+
 # --- main -------------------------------------------------------------------------
 
 
@@ -221,6 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--time-request", default=defaults.time_request,
                    help="start a move only on a worker with this much time left, "
                         "e.g. 30m (default: any worker)")
+    p.add_argument("--mdrun-flags", default=defaults.mdrun_flags,
+                   help="flags added to each GROMACS move's mdrun command, without "
+                        "[runner] wmdrun; as one argument: --mdrun-flags='-nb gpu'")
     args = p.parse_args(argv)
 
     # Our own file; infretis logs to the root logger (sim.log, worker logs).
@@ -272,11 +315,27 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_REFUSED
         resources: dict[str, Any] = {
             "cores": args.cores_per_task, "gpus": args.gpus_per_task, "cwd": os.getcwd()}
-        threads = check_wmdrun(config["runner"].get("wmdrun", []), args.cores_per_task)
-        if threads is not None:
-            # HQ sets OMP_NUM_THREADS to the task's cores unless the task sets
-            # it, and GROMACS aborts when it differs from -ntomp.
-            resources["env"] = {"OMP_NUM_THREADS": str(threads)}
+        try:
+            gmx = gromacs_binary(used_engines(config))
+            log_engine_versions(engine_programs(config))
+        except ValueError as e:
+            sys.exit(f"{args.input}: {e}")
+        # HQ sets OMP_NUM_THREADS to the task's cores unless the task sets
+        # it, and GROMACS aborts when it differs from -ntomp.
+        if uses_wmdrun(config):
+            if args.mdrun_flags:
+                sys.exit("--mdrun-flags is set, but the run has [runner] wmdrun")
+            threads = check_wmdrun(config["runner"]["wmdrun"], args.cores_per_task)
+            if threads is not None:
+                resources["env"] = {"OMP_NUM_THREADS": str(threads)}
+        elif gmx is not None:
+            try:
+                command = mdrun_command(gmx, args.cores_per_task, args.mdrun_flags)
+            except ValueError as e:
+                sys.exit(str(e))
+            log.info("mdrun per move: %s", command)
+            resources["env"] = {MDRUN_VARIABLE: command,
+                                "OMP_NUM_THREADS": str(args.cores_per_task)}
         factory = make_executor_factory(make_backend, args.spool, resources, executors)
         stopped = scheduler(config, executor_factory=factory)
         # infretis gave the stop signals back to Python's default handlers,
