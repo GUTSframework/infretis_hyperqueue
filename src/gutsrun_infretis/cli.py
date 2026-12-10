@@ -5,7 +5,7 @@ From a cluster's login node:
 
     cd <run directory>          # infretis.toml, load/, the engine's inputs
     gutsrun-infretis submit --site das6 --time 00:14:00 --links 20
-    gutsrun-infretis submit --site snellius --engine gromacs
+    gutsrun-infretis submit --site snellius
     gutsrun-infretis submit --check     # the checks and the sbatch command only
     gutsrun-infretis status [--follow | --json]
     gutsrun-infretis stop
@@ -15,6 +15,10 @@ from restart.toml if there is one, else infretis.toml, and stops at the
 walltime with a valid restart.toml; the next link continues from it. The
 run is done when restart.toml's `cstep` reaches `simulation.steps`; raise
 `steps` there and `submit` again to run longer.
+
+The MD engines whose setup each link runs are the classes of the engines
+the run uses (`[engine] class`, and those `ensemble_engines` names). The
+site file must have an `[engines.<class>]` table for each.
 
 Settings come from gutsrun.toml in the run directory if there is one
 (keys below), and the command line overrides them. The chain's own files,
@@ -67,9 +71,6 @@ class Config:
     (`ChainSpec` for the chain's settings, `InfretisRun` for the moves')."""
 
     site: str | None = setting("sites/<site>.toml in the gutsrun checkout (required)")
-    engine: str | None = setting("the MD engine whose setup the site file has under "
-                                 "[engines.<engine>], e.g. gromacs (default: infretis.toml's "
-                                 "[engine] class, if the site has it; else none)")
     name: str | None = setting("label for the Slurm job names (default: the directory's name)")
     time: str | None = setting("walltime per link, e.g. 00:14:00 (default: the site's "
                                "max_walltime)")
@@ -91,7 +92,7 @@ SETTINGS = [f.name for f in dataclasses.fields(Config)]  # gutsrun.toml's keys
 # (tests/test_chain.py checks this).
 CHAIN_SETTINGS = ["links", "margin", "nodes", "constraint"]  # passed on to ChainSpec
 WORKLOAD_SETTINGS = [f.name for f in dataclasses.fields(InfretisRun)]  # to InfretisRun
-SPECIAL_SETTINGS = ["site", "engine", "name", "time"]  # each with its own rule in make_spec
+SPECIAL_SETTINGS = ["site", "name", "time"]  # each with its own rule in make_spec
 
 CONFIG_HELP = {f.name: f.metadata["help"] for f in dataclasses.fields(Config)}
 # `int | None` -> int: what a setting's value must be when it is set.
@@ -127,28 +128,30 @@ def read_gutsrun_toml(rundir: Path) -> Config:
     return Config(**values)
 
 
-def choose_engine(options: Config, from_file: Config, rundir: Path,
-                  site: Site) -> tuple[str | None, str]:
-    """The engine whose setup the links run, and where that choice came from:
-    --engine, gutsrun.toml, or else infretis.toml's [engine] class if the
-    site has that engine. Raises SiteError if an engine named by the user
-    is not in the site file."""
-    for chosen, source in [(options.engine, "from --engine"),
-                           (from_file.engine, "from gutsrun.toml")]:
-        if chosen is not None:
-            site.setup_lines(chosen)
-            return chosen, source
-    path = rundir / "infretis.toml"
+def run_engines(rundir: Path) -> tuple[list[str], str]:
+    """The classes of the MD engines the run in `rundir` uses, sorted, and
+    the file they were read from: restart.toml if there is one (the next
+    link runs from it), else infretis.toml. As infretis does, the run uses
+    the engines `[simulation] ensemble_engines` names, by default the one
+    named `engine`, and with `quantis` also `engine0`. Raises ChainError if
+    the file does not parse or an engine it uses has no class."""
+    name = "restart.toml" if (rundir / "restart.toml").exists() else "infretis.toml"
+    path = rundir / name
     try:
-        engine = tomllib.loads(path.read_text()).get("engine", {}).get("class")
+        config = tomllib.loads(path.read_text())
     except tomllib.TOMLDecodeError as e:
         raise ChainError(f"{path}: not valid TOML: {e}") from None
-    if engine is None:
-        return None, "infretis.toml has no [engine] class"
-    if engine in site.engines:
-        return engine, "infretis.toml's [engine] class"
-    return None, (f"infretis.toml's [engine] class is {engine!r}, and sites/{site.name}.toml "
-                  f"has no [engines.{engine}]")
+    simulation = config.get("simulation", {})
+    names = {n for ensemble in simulation.get("ensemble_engines", [["engine"]]) for n in ensemble}
+    if simulation.get("tis_set", {}).get("quantis") and "ensemble_engines" not in simulation:
+        names.add("engine0")
+    classes = set()
+    for engine in sorted(names):
+        table = config.get(engine)
+        if not isinstance(table, dict) or not isinstance(table.get("class"), str):
+            raise ChainError(f"{path}: the run uses the engine [{engine}], which has no class")
+        classes.add(table["class"])
+    return sorted(classes), name
 
 
 def make_spec(rundir: Path, options: Config,
@@ -161,8 +164,8 @@ def make_spec(rundir: Path, options: Config,
     files.
 
     Returns the chain, where its walltime came from (--time, gutsrun.toml or
-    the site's max_walltime) and where its engine came from (see
-    `choose_engine`), which `submit` prints.
+    the site's max_walltime) and the file its engines came from (see
+    `run_engines`), which `submit` prints.
     Raises ChainError if the run directory or the settings will not do."""
     rundir = rundir.resolve()
     if not (rundir / "infretis.toml").exists():
@@ -195,10 +198,11 @@ def make_spec(rundir: Path, options: Config,
             raise ChainError("no time: set `time` in gutsrun.toml or pass --time")
         time, source = limit, f"max_walltime {limit} in sites/{config.site}.toml"
 
-    engine, engine_source = choose_engine(options, from_file, rundir, site)
+    engines, engine_source = run_engines(rundir)
+    site.setup_lines(engines)  # the site has each engine, and they load together
     spec = ChainSpec(rundir=str(rundir), site=config.site, name=config.name or rundir.name,
                      workload="gutsrun_infretis.workload:InfretisRun", time=time, args=asdict(run),
-                     engine=engine, root=str(root), **chosen(CHAIN_SETTINGS))
+                     engines=engines, root=str(root), **chosen(CHAIN_SETTINGS))
     return spec, source, engine_source
 
 
@@ -251,7 +255,7 @@ def main(argv: list[str] | None = None) -> None:
             spec, source, engine_source = make_spec(
                 args.rundir, Config(**{key: getattr(args, key) for key in SETTINGS}))
             print(f"walltime per link: {spec.time} ({source})")
-            print(f"engine setup: {spec.engine or 'none'} ({engine_source})")
+            print(f"engines: {', '.join(spec.engines)} (from {engine_source})")
             if args.check:
                 print(*describe_submit(spec), sep="\n")
             else:

@@ -81,7 +81,8 @@ def main() -> None:
                         "1, fewer moves fit on one node and the rest go to the others")
     p.add_argument("--name", help="run name (default: <date>-<case>-<runner>)")
     p.add_argument("--site", default="das6")
-    p.add_argument("--engine", help="the site's [engines.<engine>] to set up (default: none)")
+    p.add_argument("--engine", action="append", default=[],
+                   help="a site's [engines.<engine>] to set up; may repeat (default: none)")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                    help="config override as in bench/bare_run.py, e.g. output.delete_old=true")
     p.add_argument("--no-submit", action="store_true",
@@ -99,7 +100,7 @@ def main() -> None:
                      args={"example": example, "runner": args.runner,
                            "cores_per_task": args.cores_per_task},
                      time=args.time, margin=args.margin, links=args.links, nodes=args.nodes,
-                     engine=args.engine)
+                     engines=args.engine)
     try:
         check_walltime_exceeds_margin(spec)  # before preparing the run
         rundir.parent.mkdir(parents=True, exist_ok=True)

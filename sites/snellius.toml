@@ -15,7 +15,8 @@ cores_per_node = 128
 # SURF's GROMACS and LAMMPS modules cannot be loaded together: LAMMPS is
 # only in the 2025 stack, built with foss-2024a; GROMACS 2024.3 is only in
 # the 2024 stack, and the 2025 stack's GROMACS 2025.2 needs foss-2025a,
-# which loading LAMMPS swaps out. A run sets up one engine.
+# which loading LAMMPS swaps out. A run sets up at most one engine with
+# setup lines, so a run using both is refused at submit.
 
 # SURF's EasyBuild GROMACS, 2024 stack. It provides gmx (thread-MPI) and
 # gmx_mpi.
@@ -39,3 +40,6 @@ module load 2025
 module load LAMMPS/22Jul2025-foss-2024a-kokkos
 export OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm OMPI_MCA_osc=^ucx
 '''
+
+# infretis's ASE engine runs in the venv's Python: nothing to set up.
+[engines.ase]

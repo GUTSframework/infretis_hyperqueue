@@ -21,8 +21,8 @@ they fit together is at the end.
   partition, cores per node, `max_walltime`, and the setup lines that load
   each MD engine it provides (`[engines.<engine>]`).
 - **Engine**: the MD program a run's moves call (GROMACS, LAMMPS, ...).
-  A run picks one with `engine`, by default infretis's `[engine] class`;
-  the site file says how to load it.
+  A run uses the engines its `infretis.toml` names, by their `[engine]
+  class`; the site file says how to load each.
 - **Workload**: what a link runs, and how it tells how far the run got.
   For infretis: the launcher, and `restart.toml`.
 

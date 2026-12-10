@@ -103,7 +103,6 @@ Instead of options, a run directory can hold its settings in
 
 ```toml
 site = "das6"
-engine = "gromacs"     # the site's setup for this MD engine (not set: infretis.toml's [engine] class)
 links = 20             # a cap on the whole chain
 time = "00:14:00"      # walltime per link (not set: the site's max_walltime)
 margin = 90            # seconds before the walltime that SIGTERM comes
@@ -122,11 +121,11 @@ Only `site` is needed (here or as `--site`); `gutsrun-infretis submit
 The simulation itself (steps, workers, engines) stays in `infretis.toml`.
 `submit` and `submit --check` first print the walltime per link and where
 it came from: `--time`, `gutsrun.toml`, or the site's `max_walltime`;
-then the engine whose setup lines the links run, and where that came
-from: `--engine`, `gutsrun.toml`, or `infretis.toml`'s `[engine] class`
-when the site file has that engine. `engine` is rarely needed: only to
-pick an engine the class does not name (e.g. a second GROMACS build under
-`[engines.gromacs-gpu]`).
+then the MD engines whose setup lines the links run. They are the
+classes of the engines the run uses (`[engine] class`, or each engine
+`ensemble_engines` names), read from `restart.toml` once there is one,
+else from `infretis.toml`. The site file must list each of them, or
+`submit` refuses the run.
 More nodes only help if infretis has more `workers` than one node's cores
 hold (`workers` × `cores_per_task` > the site's `cores_per_node`).
 If no node of a link has `cores_per_task` cores and `gpus_per_task`
@@ -193,12 +192,14 @@ differ between clusters:
 - **How the MD engines are loaded.** Usually a site module, whose name
   differs from cluster to cluster. Each engine gets its own table,
   `[engines.<name>]`, whose `setup` holds the lines that load it (e.g.
-  `module load GROMACS`); a run uses one engine, so modules that cannot
-  be loaded together (as on Snellius) do not clash. Each link runs
-  `[environment] setup` (for every run), then its engine's setup, before
-  it starts HQ and infretis; every move runs in the environment they
-  leave. An engine already on `PATH` gets an empty table, so that a run
-  may still name it.
+  `module load GROMACS`), named after infretis's `[engine] class`. Each
+  link runs `[environment] setup` (for every run), then the setup of each
+  engine the run uses, before it starts HQ and infretis; every move runs
+  in the environment they leave. A run may use only the engines its site
+  file lists, so an engine already on `PATH`, or ASE, which runs in the
+  venv, gets an empty table. At most one of a run's engines may have
+  setup lines: modules that cannot be loaded together (GROMACS and LAMMPS
+  on Snellius) are refused at `submit`, not when a move fails.
 
 ## DAS-6
 

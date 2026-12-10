@@ -23,9 +23,9 @@ Each link:
 2. Submits the next link right away with the dependency `afterany` on this
    one: Slurm starts it once this job has ended in any state (finished,
    failed, cancelled, timed out). A link that is killed is still followed.
-3. Runs the site's setup lines in bash: `[environment] setup`, then, if
-   the chain names an `engine`, that engine's `[engines.<engine>] setup`,
-   e.g. `module load` for the programs the tasks call. The HQ workers, and
+3. Runs the site's setup lines in bash: `[environment] setup`, then the
+   `[engines.<engine>] setup` of each engine the chain names, e.g.
+   `module load` for the programs the tasks call. The HQ workers, and
    so their tasks, and the workload run in the environment they leave.
 4. If the workload needs HQ: starts an HQ server and one worker inside the
    job, in a fresh server directory on the shared file system, without a
@@ -149,7 +149,7 @@ class ChainSpec:
     links: int = 10  # most links in the chain
     nodes: int = 1  # per link; nodes after the first only run HQ workers
     constraint: str | None = None  # Slurm node features the link needs, e.g. "A4000"
-    engine: str | None = None  # the site's [engines.<engine>] to set up; None: no engine's
+    engines: list[str] = field(default_factory=list)  # the site's [engines.<engine>] to set up
     root: str = str(ROOT)  # project checkout: sites/, .venv, bin/
 
     @property
@@ -175,7 +175,12 @@ class ChainSpec:
 
     @classmethod
     def load(cls, path: str | Path) -> "ChainSpec":
-        return cls(**json.loads(Path(path).read_text()))
+        values = json.loads(Path(path).read_text())
+        # A spec saved with one optional engine, as `engine`.
+        if "engine" in values:
+            engine = values.pop("engine")
+            values["engines"] = [] if engine is None else [engine]
+        return cls(**values)
 
     def make_workload(self) -> Workload:
         """Import the workload's class (also from `pythonpath`) and create it."""
@@ -403,7 +408,7 @@ def check_before_start(spec: ChainSpec, submitting: bool = True) -> StartPlan:
     link run by hand."""
     root = Path(spec.root)
     site = Site(root, spec.site)
-    site.setup_lines(spec.engine)  # the site provides the engine
+    site.setup_lines(spec.engines)  # the site provides the engines
     check_walltime_exceeds_margin(spec)
     if submitting and not shutil.which("sbatch"):
         raise ChainError("no sbatch on PATH; submit from the cluster's login node")
@@ -719,7 +724,7 @@ class Link:
         with contextlib.ExitStack() as stack:
             python = str(Path(spec.root) / ".venv" / "bin" / "python")
             env = dict(os.environ)
-            if setup := site.setup_lines(spec.engine):
+            if setup := site.setup_lines(spec.engines):
                 log.info(f"site setup: {setup!r}")
                 env = env_after_site_setup(setup, env)
             if self.workload.needs_hq:

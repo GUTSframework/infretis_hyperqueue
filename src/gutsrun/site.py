@@ -1,7 +1,7 @@
 """A cluster's settings: sites/<name>.toml (sites/template.toml documents
 every key), and the environment its setup lines leave: `[environment]
-setup` for every link, then `[engines.<engine>] setup` for the MD engine a
-run asks for.
+setup` for every link, then `[engines.<engine>] setup` for each MD engine
+a run uses.
 """
 
 import os
@@ -22,7 +22,8 @@ SITE_KEYS: dict[str, dict[str, type]] = {
     "environment": {"setup": str},
 }
 # The keys of each `[engines.<name>]` table: one per MD engine the site
-# provides, under a name the user picks the engine by (e.g. "gromacs").
+# provides, named as the run's own config names the engine (for infretis,
+# its [engine] class, e.g. "gromacs").
 ENGINE_KEYS: dict[str, type] = {"setup": str}
 # The keys every site file sets; the others are optional.
 REQUIRED_SITE_KEYS = {"slurm": {"partition", "cores_per_node"}}
@@ -102,15 +103,24 @@ class Site:
         self.engines: dict[str, str] = {engine: values.get("setup", "")
                                         for engine, values in data.get("engines", {}).items()}
 
-    def setup_lines(self, engine: str | None) -> str:
+    def setup_lines(self, engines: list[str]) -> str:
         """What a link runs before anything else: `[environment] setup`, then
-        the setup of `engine` (none if None). Raises SiteError if the site
-        does not provide `engine`."""
-        if engine is not None and engine not in self.engines:
-            known = ", ".join(sorted(self.engines)) or "none"
-            raise SiteError(f"site {self.name!r} has no engine {engine!r} "
-                            f"([engines.{engine}] in sites/{self.name}.toml); it has: {known}")
-        parts = [self.setup or "", self.engines[engine] if engine is not None else ""]
+        the setup of each of `engines`. Raises SiteError if the site does not
+        provide one of them, or if more than one has setup lines: their
+        modules may not load together (GROMACS and LAMMPS on Snellius), and a
+        clash would only show when a move fails."""
+        path = f"sites/{self.name}.toml"
+        for engine in engines:
+            if engine not in self.engines:
+                known = ", ".join(sorted(self.engines)) or "none"
+                raise SiteError(f"site {self.name!r} has no engine {engine!r}; add "
+                                f"[engines.{engine}] to {path}, empty if the engine needs "
+                                f"no setup (it has: {known})")
+        if len(with_setup := [e for e in engines if self.engines[e].strip()]) > 1:
+            raise SiteError(f"engines {' and '.join(with_setup)} both have setup lines in "
+                            f"{path}; a run sets up at most one, as their modules may "
+                            "not load together")
+        parts = [self.setup or "", *(self.engines[engine] for engine in engines)]
         return "\n".join(part.strip("\n") for part in parts if part.strip())
 
 

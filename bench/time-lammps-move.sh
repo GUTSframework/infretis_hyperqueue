@@ -26,10 +26,10 @@ cd "$root"
 python="$root/.venv/bin/python"
 example="$root/examples/water_dissociation_lammps"
 
-# As a link sets up a run with `engine = "lammps"`.
+# As a link sets up a run whose engine class is lammps.
 setup="$("$python" -c 'import sys
 from gutsrun.site import Site
-print(Site(sys.argv[1], sys.argv[2]).setup_lines("lammps"))' "$root" "$site")"
+print(Site(sys.argv[1], sys.argv[2]).setup_lines(["lammps"]))' "$root" "$site")"
 eval "$setup"
 # As in an HQ task with one core (see examples/README.md).
 export OMP_NUM_THREADS=1

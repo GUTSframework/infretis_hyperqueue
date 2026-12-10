@@ -31,9 +31,11 @@ cores_per_node = 24
 # multi-line string ("""...""").
 # setup = "module load 2024"
 
-# One table per MD engine the site provides, named as a run picks it
-# (`engine` in gutsrun.toml; for infretis, by default its [engine] class,
-# e.g. gromacs or lammps). Default: none.
+# One table per MD engine the site provides, named as the run's config
+# names the engine: for infretis, its [engine] class, e.g. gromacs, lammps
+# or ase. A run may use only the engines listed here; one that needs no
+# setup gets an empty table. At most one of the engines a run uses may
+# have setup lines, as their modules may not load together. Default: none.
 [engines.gromacs]
 # Shell lines that make the engine available, run after [environment]
 # setup, in the same way: usually its `module load`. Module names differ
