@@ -163,6 +163,7 @@ sites/                  one file per cluster; template.toml documents every key
 ASSUMPTIONS.md          version pins and cluster assumptions
 GLOSSARY.md             the terms: chain, link, move, HQ job and task, ...
 PROVENANCE.md           where each file comes from, and under which terms
+LICENSE, LICENSES/      Apache-2.0; REUSE.toml marks the infentory files as unlicensed
 bench/bare_run.py       run bare infretis on an example, record run.json
 bench/chain.py          chains of an example with either runner (the bare-vs-gutsrun rows)
 bench/move_times.py     per-move time statistics from sim.log

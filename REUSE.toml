@@ -1,0 +1,25 @@
+version = 1
+
+# Where a path matches several annotations, the last one applies.
+# PROVENANCE.md says where each file comes from.
+
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 eScience Center"
+SPDX-License-Identifier = "Apache-2.0"
+
+# From infentory (commit 0640581), which has no licence.
+[[annotations]]
+path = "examples/**"
+SPDX-FileCopyrightText = "The infentory authors"
+SPDX-License-Identifier = "LicenseRef-infentory-unlicensed"
+
+# Written for this repo.
+[[annotations]]
+path = [
+    "examples/README.md",
+    "examples/puckering/prepare.sh",
+    "examples/puckering/assemble.py",
+]
+SPDX-FileCopyrightText = "2026 eScience Center"
+SPDX-License-Identifier = "Apache-2.0"

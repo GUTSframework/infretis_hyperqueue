@@ -1,0 +1,6 @@
+Files copied from infentory (https://github.com/infretis/infentory, commit
+0640581), or generated from them.
+
+infentory has no licence. The Apache License 2.0 that covers the rest of
+this repository does not apply to these files, and this repository grants
+no rights to copy, modify or redistribute them.

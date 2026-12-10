@@ -1,15 +1,16 @@
 # Provenance
 
-Where the files in this repo come from, and under which terms. Checked
-2026-10-16. The repo itself has **no licence yet** (decision pending).
+Where the files in this repo come from, and under which terms. The repo
+is licensed Apache-2.0 (`LICENSE`), except the infentory files below.
+`REUSE.toml` records the same split per file; `reuse lint` checks it.
 
 ## Summary
 
 | Origin | Files | Terms |
 |---|---|---|
-| Written for this repo | `src/gutsrun/`, `src/gutsrun_infretis/`, `tests/`, `bench/`, `scripts/setup-venv.sh`, `examples/puckering/prepare.sh` + `assemble.py`, `examples/README.md`, docs | ours (licence to choose) |
-| `../hyperqueue_test` (same author, unlicensed) | `flake.nix`, `flake.lock`, `scripts/get-hq.sh` | ours (same copyright holder) |
-| **infentory** (public, **no licence**) | everything under `examples/` except the files listed as ours | **all rights reserved** by default |
+| Written for this repo | `src/gutsrun/`, `src/gutsrun_infretis/`, `tests/`, `bench/`, `scripts/setup-venv.sh`, `examples/puckering/prepare.sh` + `assemble.py`, `examples/README.md`, docs | Apache-2.0 |
+| `../hyperqueue_test` (same author, unlicensed) | `flake.nix`, `flake.lock`, `scripts/get-hq.sh` | Apache-2.0 (same copyright holder) |
+| **infentory** (public, **no licence**) | everything under `examples/` except the files listed as ours | **all rights reserved** by default; not covered by `LICENSE` |
 | Generated | `requirements-lock.txt`, `examples/water_boiling/gromacs_input/conf.g96` (from infentory's `conf.gro` via `gmx editconf`, so infentory data) | as their source |
 
 Not copied (used as dependencies or by reference only): HyperQueue (MIT),
@@ -38,7 +39,8 @@ public. Files:
 - `examples/puckering/`: `gromacs_input/*`, `prep/*.mdp`,
   `prep/order-check.toml`, `infretis0.toml`
 
-Options before sharing this repo outside the project:
+Excluding them from `LICENSE` does not grant the right to redistribute
+them. The ways to fix that:
 1. ask the infretis developers to add a licence to infentory (MIT, like
    infretis);
 2. or stop shipping the files: fetch them from infentory at the pinned

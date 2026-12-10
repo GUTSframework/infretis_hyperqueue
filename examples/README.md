@@ -6,6 +6,11 @@ a run directory, renames `load_copy/` to `load/` and applies overrides
 (workers, steps, `wmdrun`), so the files here stay as close to infentory as
 possible. Changes against infentory are listed per example.
 
+**Licence:** infentory has no licence, so the repo's Apache-2.0 licence
+does not cover the files taken from it, and this repo grants no rights to
+them. Only `README.md`, `puckering/prepare.sh` and `puckering/assemble.py`
+are ours and Apache-2.0 (`REUSE.toml`).
+
 | Example | Engine | Role | Changes |
 |---|---|---|---|
 | `2d_potential` | ASE (toy) | plumbing, exact checks | none |

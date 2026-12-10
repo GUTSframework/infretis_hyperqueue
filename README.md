@@ -206,3 +206,10 @@ The login node (`fs0`) is reachable only from a university network or
 through eduVPN. Daytime jobs (08:00–20:00) may run 15 minutes at most;
 `submit` picks 14 minutes unless told otherwise. `/home` has a 5 GB quota,
 so put run directories with MD output in `/var/scratch/$USER`.
+
+## Licence
+
+Apache-2.0 (`LICENSE`), except the files under `examples/` that come from
+[infentory](https://github.com/infretis/infentory). infentory has no
+licence, so this repo grants no rights to them. `REUSE.toml` lists which
+files they are, and `PROVENANCE.md` says where every file comes from.
