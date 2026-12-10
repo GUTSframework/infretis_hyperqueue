@@ -28,9 +28,21 @@ remote_dir="${REMOTE_DIR:-infretis_hyperqueue}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
 push() {
-    local branch head
-    { read -r branch; read -r head; } < <(ssh -q "$host" \
-        "git -C '$remote_dir' symbolic-ref --short HEAD && git -C '$remote_dir' rev-parse HEAD")
+    local branch head out status=0
+    # LogLevel=ERROR: ssh's errors (connection, authentication) still show,
+    # a login banner does not. Command substitution rather than `< <(...)`,
+    # whose exit status bash ignores.
+    out=$(ssh -o LogLevel=ERROR "$host" \
+        "git -C '$remote_dir' symbolic-ref --short HEAD && git -C '$remote_dir' rev-parse HEAD") \
+        || status=$?
+    if [ "$status" -eq 255 ]; then
+        echo "ssh to $host failed (exit 255); its error is above" >&2
+        exit "$status"
+    elif [ "$status" -ne 0 ]; then
+        echo "cannot read the branch of the clone $host:$remote_dir (exit $status); the error is above" >&2
+        exit "$status"
+    fi
+    { read -r branch; read -r head; } <<< "$out"
     # The push is forced, so it would drop commits made in the clone; refuse
     # unless the clone's head is a commit this repo has (pushed from here).
     if ! git -C "$root" cat-file -e "$head^{commit}" 2>/dev/null; then
