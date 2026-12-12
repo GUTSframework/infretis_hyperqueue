@@ -8,6 +8,7 @@ HQ server. The `slow` exact check runs LAMMPS (~3 min); run it with
 
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -24,6 +25,7 @@ import helpers  # noqa: E402
 from conftest import HQ_CPUS, wait_for  # noqa: E402
 
 from gutsrun import TaskExecutor, hq  # noqa: E402
+from gutsrun_infretis.engines import mdrun_command, with_rank0_here  # noqa: E402
 from gutsrun_infretis.launcher import (  # noqa: E402
     EXIT_DONE,
     EXIT_REFUSED,
@@ -140,6 +142,30 @@ def test_a_task_on_two_workers_gets_both(hq_cluster, tmp_path):
         assert node_file is not None
     finally:
         ex.shutdown()
+
+
+def test_rank0_runs_on_the_node_of_the_task(tmp_path):
+    """A move's srun gets the move's nodes in HQ's order, each once per
+    rank, and none of the job's own layout, which --distribution=arbitrary
+    does not go with. It runs in the place of the wrapper (exec), so that
+    infretis's signals reach it."""
+    nodes = tmp_path / "hq-nodefile"
+    nodes.write_text("node013\nnode011\n")  # the task's node is not the first by name
+    (tmp_path / "srun").write_text('#!/bin/sh\necho "$$ $*"\nenv | grep ^SLURM_ | sort\n')
+    (tmp_path / "srun").chmod(0o755)
+    command, _ = mdrun_command("gmx", 0, None, ntomp=12, nodes=2, mpi="gmx_mpi", cores_per_node=24)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "HQ_NODE_FILE": str(nodes),
+           "SLURM_NNODES": "3", "SLURM_JOB_NUM_NODES": "4", "SLURM_NTASKS_PER_NODE": "1",
+           "SLURM_DISTRIBUTION": "cyclic", "SLURM_MPI_TYPE": "pmix"}
+    # As infretis starts it: the variables expanded, split into words, no shell.
+    argv = shlex.split(with_rank0_here(command, 2).replace("$HQ_NODE_FILE", str(nodes)))
+    with subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, text=True) as process:
+        out, _ = process.communicate(timeout=30)
+    assert process.returncode == 0
+    assert out.splitlines() == [
+        f"{process.pid} --distribution=arbitrary --nodefile={nodes}.ranks --ntasks=4 "
+        "--cpus-per-task=12 --overlap --mem=0 gmx_mpi mdrun -ntomp 12", "SLURM_MPI_TYPE=pmix"]
+    assert Path(f"{nodes}.ranks").read_text().split() == ["node013"] * 2 + ["node011"] * 2
 
 
 def fake_hq(tmp_path, body: str) -> str:

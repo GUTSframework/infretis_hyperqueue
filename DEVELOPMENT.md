@@ -272,7 +272,7 @@ and a refused setup (a finished run included) says why on stderr; without
 `wmdrun`, a GROMACS move takes its mdrun command from `GUTSRUN_MDRUN`,
 which the launcher sets for each task (`gutsrun_infretis/engines.py`),
 with environment variables expanded in the task (a multi-node move's
-srun names `$HQ_NODE_FILE`), else `<gmx> mdrun`. The launcher adds a check of a `wmdrun` the user
+srun names `$HQ_NODE_FILE.ranks`, which `rank0_here.sh` writes), else `<gmx> mdrun`. The launcher adds a check of a `wmdrun` the user
 wrote: no pinning flags (HQ places the
 tasks), both `-ntmpi` and `-ntomp` (without one, GROMACS sizes it from
 all of the node's cores), `-ntmpi` × `-ntomp` equal to

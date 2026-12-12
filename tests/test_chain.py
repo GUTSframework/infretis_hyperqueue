@@ -931,7 +931,7 @@ def test_submit_runs_moves_on_several_nodes(project):
         "workers: 3 (from infretis.toml)",
         "nodes per move: 2 (from gutsrun.toml)",
         "nodes per link: 6 (derived: 3 workers × 2 nodes per move)",
-        "mdrun per move: srun --nodefile=$HQ_NODE_FILE --nodes=2 --ntasks=16 "
+        "mdrun per move: srun --distribution=arbitrary --nodefile=$HQ_NODE_FILE.ranks --ntasks=16 "
         "--cpus-per-task=16 --overlap --mem=0 gmx_mpi mdrun -ntomp 16 -nb gpu "
         "(mpi from sites/test.toml, ntomp from sites/test.toml, mdrun_flags from "
         "--mdrun-flags)"]

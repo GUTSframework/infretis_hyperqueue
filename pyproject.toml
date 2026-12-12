@@ -17,6 +17,9 @@ gutsrun-infretis = "gutsrun_infretis.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+gutsrun_infretis = ["*.sh"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

@@ -152,9 +152,11 @@ site's MPI build of GROMACS (`[engines.gromacs] mpi`, e.g. `gmx_mpi`)
 under `srun`, as `cores_per_node / ntomp` ranks per node:
 
 ```
-srun --nodefile=$HQ_NODE_FILE --nodes=2 --ntasks=16 --cpus-per-task=16 --overlap --mem=0 gmx_mpi mdrun -ntomp 16
+srun --distribution=arbitrary --nodefile=$HQ_NODE_FILE.ranks --ntasks=16 --cpus-per-task=16 --overlap --mem=0 gmx_mpi mdrun -ntomp 16
 ```
 
+The launcher starts it through `rank0_here.sh`, which puts rank 0, the one
+that writes GROMACS's output, on the node where infretis waits for it.
 `gmx` still runs `grompp` and the rest. `cores_per_task` and
 `gpus_per_task` do not go with it (a move has all of its nodes), and a
 small system may not split into that many ranks: raise `ntomp` to get

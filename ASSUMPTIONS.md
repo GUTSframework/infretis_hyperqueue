@@ -97,6 +97,13 @@ its admins.
   exits 0. Slurm's CPUs are hardware threads, so `--cpus-per-task` gives
   that many cores only with `SLURM_HINT=nomultithread`. `sites/das6.toml`
   sets both. A node is one NUMA domain.
+- With two 2-node moves in a job, `gmx_mpi` on the second pair of nodes
+  sometimes hangs at start-up: Slurm's pmix plugin (25.05.9, `pmix_v4`)
+  waits for a message from the other node that does not come, gives up
+  after its timeout, and GROMACS then runs normally. `sites/das6.toml`
+  sets `SLURM_PMIX_TIMEOUT=20` (the default is 300 s).
+  `SLURM_PMIX_FENCE=tree` and `SLURM_PMIX_DIRECT_CONN=false` make it
+  worse: every start on that pair crashes.
 
 ## Snellius (first target)
 

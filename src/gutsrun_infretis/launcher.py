@@ -85,6 +85,7 @@ from gutsrun_infretis.engines import (
     mdrun_command,
     used_engines,
     uses_wmdrun,
+    with_rank0_here,
 )
 from gutsrun_infretis.workload import InfretisRun
 
@@ -381,6 +382,8 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as e:
                 sys.exit(str(e))
             log.info("mdrun per move: %s", command)
+            if args.nodes_per_task is not None:
+                command = with_rank0_here(command, cores_per_node // threads)
             resources["env"] = {MDRUN_VARIABLE: command, "OMP_NUM_THREADS": str(threads)}
         factory = make_executor_factory(make_backend, args.spool, resources, executors)
         stopped = scheduler(config, executor_factory=factory)

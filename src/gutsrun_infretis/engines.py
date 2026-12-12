@@ -15,16 +15,21 @@ and more cores than that, cores / ntomp ranks of ntomp threads each.
 nodes runs the site's MPI build of GROMACS (`mpi`) under srun, with
 cores_per_node / ntomp ranks per node:
 
-    srun --nodefile=$HQ_NODE_FILE --nodes=<nodes> --ntasks=<ranks>
+    srun --distribution=arbitrary --nodefile=$HQ_NODE_FILE.ranks --ntasks=<ranks>
          --cpus-per-task=<ntomp> --overlap --mem=0 <mpi> mdrun -ntomp <ntomp> <mdrun_flags>
 
-HQ_NODE_FILE lists the nodes HQ gave the move. --overlap: the HQ workers'
+HQ_NODE_FILE lists the nodes HQ gave the move, the one that runs the task
+first. The launcher starts srun through rank0_here.sh (`with_rank0_here`),
+which writes the .ranks file from it, so that rank 0 runs on the task's
+node; the script says why. --overlap: the HQ workers'
 own srun step holds the CPUs of the job's other nodes. --mem=0: without
 it, srun asks for the job's SLURM_MEM_PER_CPU (set on Snellius), which a
 step that overlaps is not granted.
 """
 
 import re
+import shlex
+from pathlib import Path
 from typing import Any
 
 # Read by the GUTS fork's GROMACS engine when there is no wmdrun.
@@ -131,8 +136,15 @@ def mdrun_command(gmx: str, cores: int, flags: str | None, ntomp: int | None = N
                              f"into ranks of ntomp = {ntomp} threads")
         threads = ntomp
         ranks = nodes * cores_per_node // ntomp
-        command = (f"srun --nodefile=$HQ_NODE_FILE --nodes={nodes} --ntasks={ranks} "
+        command = (f"srun --distribution=arbitrary --nodefile=$HQ_NODE_FILE.ranks --ntasks={ranks} "
                    f"--cpus-per-task={ntomp} --overlap --mem=0 {mpi} mdrun -ntomp {ntomp}")
     if flags:
         command += f" {flags}"
     return command, threads
+
+
+def with_rank0_here(command: str, ranks_per_node: int) -> str:
+    """The srun `command` of a move on several nodes, started through
+    rank0_here.sh."""
+    script = Path(__file__).resolve().parent / "rank0_here.sh"
+    return f"bash {shlex.quote(str(script))} {ranks_per_node} {command}"
