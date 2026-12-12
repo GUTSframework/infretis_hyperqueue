@@ -29,6 +29,13 @@ cores_per_node = 24
 # run in the environment these lines leave; their output goes to the link's
 # log, and a failing command fails the link. Several lines: a TOML
 # multi-line string ("""...""").
+# srun reads its defaults from the environment too. For moves on several
+# nodes, two may be needed:
+# - SLURM_MPI_TYPE (e.g. pmix), where `scontrol show config | grep
+#   MpiDefault` names none: the ranks would not find each other, and each
+#   would run the whole move alone without an error;
+# - SLURM_HINT=nomultithread, where Slurm's CPUs are hardware threads:
+#   srun's --cpus-per-task would give half the cores.
 # setup = "module load 2024"
 
 # One table per MD engine the site provides, named as the run's config

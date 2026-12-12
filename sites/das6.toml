@@ -17,17 +17,32 @@ max_walltime = "00:15:00"
 # are put on PATH, not the conda env's python3. The CUDA build
 # (install-gromacs-gpu.sh) needs libcuda, which the GPU nodes keep outside
 # the linker's search path, in the directory of the driver they run.
+# install-gromacs-mpi.sh adds gmx_mpi, for moves on several nodes.
+#
+# For srun, which starts the HQ workers on the other nodes and the ranks of
+# a move on several nodes:
+# - SLURM_MPI_TYPE: Slurm here has no default MPI type. Without pmix, each
+#   rank of gmx_mpi runs the whole simulation alone, over the same output
+#   files, and srun still exits 0.
+# - SLURM_HINT: Slurm counts hardware threads, so --cpus-per-task=12 alone
+#   gives a rank 6 cores with two threads each. nomultithread gives it 12
+#   cores.
 setup = '''
 export PATH="/var/scratch/$USER/miniforge3/md-bin:$PATH"
 export LD_LIBRARY_PATH="/cm/local/apps/cuda-driver/libs/current/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export SLURM_MPI_TYPE=pmix
+export SLURM_HINT=nomultithread
 '''
 
 # The [environment] PATH above already has both engines, and infretis's
 # ASE engine runs in the venv's Python, so none needs setup lines of its
 # own. Listed because a run may use only the engines its site lists.
-# No mpi: conda-forge's GROMACS here is thread-MPI only, so a GROMACS move
-# runs on one node.
 [engines.gromacs]
+mpi = "gmx_mpi"
+# Two ranks per node. On two nodes, a 6 nm water box ran at 150 ns/day with
+# 12 threads per rank, 144 with 6 and 158 with 4; small boxes do not split
+# into that many ranks.
+ntomp = 12
 
 [engines.lammps]
 

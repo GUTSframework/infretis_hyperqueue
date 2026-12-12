@@ -158,7 +158,9 @@ scripts/setup-venv.sh   .venv from the lock file, plus this checkout (editable);
 scripts/sync.sh         git push to the clone on a login node, rsync runs/ back
 scripts/wait-jobs.sh    poll a login node's squeue until jobs finish, optionally pull
 scripts/das6/           probe-login.sh (what the login node has, read-only);
-                        install-engines.sh (GROMACS, LAMMPS from conda-forge)
+                        install-engines.sh (GROMACS, LAMMPS from conda-forge),
+                        install-gromacs-gpu.sh (CUDA), install-gromacs-mpi.sh
+                        (gmx_mpi, for moves on several nodes)
 sites/                  one file per cluster; template.toml documents every key
 ASSUMPTIONS.md          version pins and cluster assumptions
 GLOSSARY.md             the terms: chain, link, move, HQ job and task, ...

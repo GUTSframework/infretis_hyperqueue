@@ -159,7 +159,8 @@ srun --nodefile=$HQ_NODE_FILE --nodes=2 --ntasks=16 --cpus-per-task=16 --overlap
 `gpus_per_task` do not go with it (a move has all of its nodes), and a
 small system may not split into that many ranks: raise `ntomp` to get
 fewer. Only GROMACS moves run on several nodes, and only where the site
-names `mpi` (Snellius, not DAS-6).
+names `mpi` (Snellius, and DAS-6 after
+`scripts/das6/install-gromacs-mpi.sh`).
 
 `mdrun_flags` holds GROMACS's tuning flags (e.g. `-nb gpu -notunepme`);
 it may not set ranks, threads or pinning, which follow from

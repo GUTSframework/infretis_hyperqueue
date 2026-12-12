@@ -90,6 +90,13 @@ its admins.
   13.2), which the `cuda*/toolkit` modules also put on `LD_LIBRARY_PATH`.
   `scripts/das6/install-gromacs-gpu.sh` installs conda-forge's CUDA
   GROMACS 2026.3 (CUDA runtime 12.9), which runs with it.
+- `scripts/das6/install-gromacs-mpi.sh` installs conda-forge's OpenMPI
+  build of GROMACS 2026.3 as `gmx_mpi`. Slurm has a pmix plugin but no
+  default MPI type (`srun --mpi=list`, `scontrol show config`), so srun
+  needs `SLURM_MPI_TYPE=pmix`; without it each rank runs alone, and srun
+  exits 0. Slurm's CPUs are hardware threads, so `--cpus-per-task` gives
+  that many cores only with `SLURM_HINT=nomultithread`. `sites/das6.toml`
+  sets both. A node is one NUMA domain.
 
 ## Snellius (first target)
 
