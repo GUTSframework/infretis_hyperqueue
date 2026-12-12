@@ -18,7 +18,11 @@ shift
 while read -r node; do
     for ((i = 0; i < per_node; i++)); do echo "$node"; done
 done < "$HQ_NODE_FILE" > "$HQ_NODE_FILE.ranks"
-# srun reads these as options, for the whole job or the HQ workers' step;
-# --nodes cannot go with the arbitrary distribution.
-unset SLURM_NNODES SLURM_JOB_NUM_NODES SLURM_NTASKS_PER_NODE SLURM_DISTRIBUTION
+# srun reads these as options, but they describe the whole job or the HQ
+# workers' step. --nodes cannot go with the arbitrary distribution, and the
+# worker's CPU mask would give every rank all of the node's cores instead of
+# its own. SLURM_THREADS_PER_CORE would override a site's SLURM_HINT.
+unset SLURM_NNODES SLURM_JOB_NUM_NODES SLURM_NTASKS_PER_NODE SLURM_DISTRIBUTION \
+    SLURM_CPU_BIND SLURM_CPU_BIND_LIST SLURM_CPU_BIND_TYPE SLURM_CPU_BIND_VERBOSE \
+    SLURM_THREADS_PER_CORE
 exec "$@"

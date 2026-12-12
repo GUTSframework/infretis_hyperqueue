@@ -146,9 +146,9 @@ def test_a_task_on_two_workers_gets_both(hq_cluster, tmp_path):
 
 def test_rank0_runs_on_the_node_of_the_task(tmp_path):
     """A move's srun gets the move's nodes in HQ's order, each once per
-    rank, and none of the job's own layout, which --distribution=arbitrary
-    does not go with. It runs in the place of the wrapper (exec), so that
-    infretis's signals reach it."""
+    rank, and none of the layout or CPU mask of the job and the HQ
+    worker's step, which srun would take as options. It runs in the place of
+    the wrapper (exec), so that infretis's signals reach it."""
     nodes = tmp_path / "hq-nodefile"
     nodes.write_text("node013\nnode011\n")  # the task's node is not the first by name
     (tmp_path / "srun").write_text('#!/bin/sh\necho "$$ $*"\nenv | grep ^SLURM_ | sort\n')
@@ -156,7 +156,10 @@ def test_rank0_runs_on_the_node_of_the_task(tmp_path):
     command, _ = mdrun_command("gmx", 0, None, ntomp=12, nodes=2, mpi="gmx_mpi", cores_per_node=24)
     env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "HQ_NODE_FILE": str(nodes),
            "SLURM_NNODES": "3", "SLURM_JOB_NUM_NODES": "4", "SLURM_NTASKS_PER_NODE": "1",
-           "SLURM_DISTRIBUTION": "cyclic", "SLURM_MPI_TYPE": "pmix"}
+           "SLURM_DISTRIBUTION": "cyclic", "SLURM_CPU_BIND": "quiet,mask_cpu:0x000000FFFFFF",
+           "SLURM_CPU_BIND_LIST": "0x000000FFFFFF", "SLURM_CPU_BIND_TYPE": "mask_cpu:",
+           "SLURM_CPU_BIND_VERBOSE": "quiet", "SLURM_THREADS_PER_CORE": "1",
+           "SLURM_MPI_TYPE": "pmix"}
     # As infretis starts it: the variables expanded, split into words, no shell.
     argv = shlex.split(with_rank0_here(command, 2).replace("$HQ_NODE_FILE", str(nodes)))
     with subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, text=True) as process:
