@@ -27,11 +27,16 @@ max_walltime = "00:15:00"
 # - SLURM_HINT: Slurm counts hardware threads, so --cpus-per-task=12 alone
 #   gives a rank 6 cores with two threads each. nomultithread gives it 12
 #   cores.
+# - SLURM_PMIX_TIMEOUT: a rank of gmx_mpi sometimes waits this many seconds
+#   at start-up for a message Slurm's pmix plugin lost, then runs normally
+#   (ASSUMPTIONS.md). The default is 300. An MPI program that needs longer
+#   than this to start on all nodes would need a larger value.
 setup = '''
 export PATH="/var/scratch/$USER/miniforge3/md-bin:$PATH"
 export LD_LIBRARY_PATH="/cm/local/apps/cuda-driver/libs/current/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SLURM_MPI_TYPE=pmix
 export SLURM_HINT=nomultithread
+export SLURM_PMIX_TIMEOUT=20
 '''
 
 # The [environment] PATH above already has both engines, and infretis's
