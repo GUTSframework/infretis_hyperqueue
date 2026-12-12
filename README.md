@@ -47,8 +47,9 @@ one, so a broken run does not burn through its links.
 
 ## Quick start
 
-New to this? [QUICKSTART.md](QUICKSTART.md) walks through a first run
-step by step, on DAS-6 with LAMMPS.
+New to this? [DEMO.md](DEMO.md) is a tour of the features on Snellius, and
+[QUICKSTART.md](QUICKSTART.md) walks through a first run step by step, on
+DAS-6 with LAMMPS.
 
 Once per cluster, on its login node, in a copy of this repository. It
 needs Python 3.12 (set `PYTHON` if it is not called `python3.12`), git,
