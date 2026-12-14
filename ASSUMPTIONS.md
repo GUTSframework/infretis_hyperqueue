@@ -114,8 +114,11 @@ its admins.
   (`scripts/get-hq.sh`) and run the server inside each job; the module is
   not used.
 - A `rome` node has 8 NUMA domains of 16 cores, so `ntomp = 16` in
-  `sites/snellius.toml` gives one GROMACS rank per domain. Not checked on
-  a node yet: `lscpu | grep NUMA` there shows it.
+  `sites/snellius.toml` gives one GROMACS rank per domain (`lscpu` on a
+  node, 2026-12-14).
+- Slurm's default MPI type is `pmi2`, but the module
+  `GROMACS/2024.3-foss-2024a` sets `SLURM_MPI_TYPE=pmix`, so the site file
+  need not: the ranks of a two-node move find each other (2026-12-14).
 - `gmx_mpi` (`GROMACS/2024.3-foss-2024a`) runs across two `rome` nodes as
   one HQ multi-node task inside a gutsrun link, started with `srun
   --overlap --mem=0 --nodefile=$HQ_NODE_FILE` from the task

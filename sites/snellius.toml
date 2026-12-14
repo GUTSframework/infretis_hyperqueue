@@ -26,8 +26,8 @@ module load 2024
 module load GROMACS/2024.3-foss-2024a
 '''
 mpi = "gmx_mpi"
-# 16 threads per rank: one NUMA domain of a rome node, if the node has 8
-# of 16 cores each (ASSUMPTIONS.md; not checked on a node yet).
+# 16 threads per rank: one NUMA domain of a rome node, which has 8 of 16
+# cores each.
 ntomp = 16
 
 # SURF's EasyBuild LAMMPS (Kokkos build), 2025 stack, foss-2024a. It
