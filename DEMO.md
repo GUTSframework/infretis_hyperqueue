@@ -24,8 +24,9 @@ link and finishes, status and `wait-jobs.sh` from a laptop, stop and resume.
 The rest of parts 3 to 7, such as "More steps", was rehearsed on a laptop with
 real infretis, HyperQueue and LAMMPS, and stand-ins for Slurm and ssh. The
 sample output comes from that rehearsal, so your job numbers, node names and
-step counts will differ. Parts 2 and 8 have not run on Snellius yet;
-multi-node moves have run on DAS-6, another cluster.
+step counts will differ. The two-node run of part 8 has finished its 20 steps
+on Snellius, in about 6 minutes, from initial paths prepared elsewhere; the
+preparation job (part 2) has not run there yet.
 
 **For trying things out, not for results.** With more than one infretis
 worker, restarts are not exact yet. The box at the top of
