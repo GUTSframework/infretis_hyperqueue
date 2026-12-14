@@ -103,4 +103,9 @@ fi
 if [ "$pull" = 1 ]; then
     "$root/scripts/sync.sh" "$host" pull
 fi
-command -v notify-send >/dev/null && notify-send "Slurm $what on $host finished" || true
+# Desktops cut long lines off, so the outcome comes first and no path is shown.
+title="Slurm jobs finished" text="on $host"
+if [ -n "$rundir" ]; then
+    title="$(basename "$rundir"): chain over" text="$(jq -r .reason <<<"$out")"
+fi
+command -v notify-send >/dev/null && notify-send "$title" "$text" || true
