@@ -47,7 +47,7 @@ runs it on compute nodes.
 ```bash
 git clone https://github.com/GUTSframework/infretis_hyperqueue.git ~/infretis_hyperqueue
 cd ~/infretis_hyperqueue
-PYTHON=/usr/bin/python3.12 PIP_ONLY_BINARY=:all: PIP_NO_CACHE_DIR=1 bash scripts/setup-venv.sh
+PYTHON=/usr/bin/python3.12 PIP_ONLY_BINARY=:all: PIP_NO_CACHE_DIR=1 scripts/setup-venv.sh
 scripts/get-hq.sh
 bash scripts/das6/install-engines.sh
 echo 'export PATH=~/infretis_hyperqueue/bin:$PATH' >> ~/.bashrc

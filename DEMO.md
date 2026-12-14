@@ -18,12 +18,14 @@ Slurm knowledge. No other set-up is assumed.
 
 Links use whole nodes, and a `rome` node costs 128 SBU per hour.
 
-**What has been tested.** Parts 3 to 7 were rehearsed on a laptop with real
-infretis, HyperQueue and LAMMPS, and stand-ins for Slurm and ssh. The sample
-output comes from there, so your job numbers, node names and step counts will
-differ. The same LAMMPS example has run and resumed on Snellius. Parts 2 and
-8 have not run on Snellius yet, and the newest version of the install in part
-1 has not either; multi-node moves have run on DAS-6, another cluster.
+**What has been tested.** The install (part 1) and the main steps of parts 3
+to 7 have run on Snellius: dry run, submit, a run that continues in a second
+link and finishes, status and `wait-jobs.sh` from a laptop, stop and resume.
+The rest of parts 3 to 7, such as "More steps", was rehearsed on a laptop with
+real infretis, HyperQueue and LAMMPS, and stand-ins for Slurm and ssh. The
+sample output comes from that rehearsal, so your job numbers, node names and
+step counts will differ. Parts 2 and 8 have not run on Snellius yet;
+multi-node moves have run on DAS-6, another cluster.
 
 **For trying things out, not for results.** With more than one infretis
 worker, restarts are not exact yet. The box at the top of
@@ -60,7 +62,7 @@ Then, on the login node:
 git clone https://github.com/GUTSframework/infretis_hyperqueue.git ~/infretis_hyperqueue
 cd ~/infretis_hyperqueue
 module load 2024 Python/3.12.3-GCCcore-13.3.0
-bash scripts/setup-venv.sh
+scripts/setup-venv.sh
 scripts/get-hq.sh
 echo 'export PATH=~/infretis_hyperqueue/bin:$PATH' >> ~/.bashrc
 ```

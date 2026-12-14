@@ -4,7 +4,7 @@
 # Python 3.12 (DAS-6: /usr/bin/python3.12; the default python3 is 3.6.8), and
 # wheels only, without pip's cache in $HOME:
 #
-#   PIP_ONLY_BINARY=:all: PIP_NO_CACHE_DIR=1 bash scripts/setup-venv.sh
+#   PIP_ONLY_BINARY=:all: PIP_NO_CACHE_DIR=1 scripts/setup-venv.sh
 #
 # (infretis and inftools still install from git; their build backends are wheels.)
 #
