@@ -1,0 +1,21 @@
+# Snellius's H100 nodes, SURF (login nodes int*). The CPU nodes:
+# sites/snellius.toml. What each key means, and the other values it takes:
+# sites/template.toml.
+
+[slurm]
+# 4 H100 GPUs per node; a whole node is 768 SBU per hour. gpu_a100 (72
+# cores, 4 A100 GPUs, 512 SBU per hour) is the cheaper alternative.
+#
+# gutsrun asks for whole nodes (--exclusive) but not for GPUs: Snellius's
+# sbatch then adds --gpus-per-node=4 itself.
+partition = "gpu_h100"
+cores_per_node = 64
+
+# SURF's CUDA build of the GROMACS in sites/snellius.toml, 2024 stack. No
+# `ntomp`: a move runs as one rank, on one GPU, with a thread per core. No
+# `mpi`: moves on several GPU nodes are not set up.
+[engines.gromacs]
+setup = '''
+module load 2024
+module load GROMACS/2024.3-foss-2024a-CUDA-12.6.0-PLUMED-2.9.3
+'''

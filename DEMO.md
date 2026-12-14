@@ -3,7 +3,7 @@
 A self-paced tour of `gutsrun-infretis` for researchers who run
 [infretis](https://github.com/infretis/infretis). You install it, start a
 simulation that outlives its Slurm jobs, check on it from your laptop, stop
-and resume it, and run a single GROMACS move on two nodes.
+and resume it, and run single GROMACS moves on two nodes and on a GPU.
 
 **You need** a Snellius account with some budget, a terminal, and basic
 Slurm knowledge. No other set-up is assumed.
@@ -15,8 +15,10 @@ Slurm knowledge. No other set-up is assumed.
 | [3. Dry run](#3-dry-run) and [4. Mistakes](#4-make-some-mistakes) | 10 min | none |
 | [5. Submit](#5-submit-and-watch), [6. Laptop](#6-check-from-your-laptop), [7. Stop and resume](#7-stop-resume-extend) | 30 min plus queue time | about 30 SBU |
 | [8. Multi-node GROMACS](#8-one-move-on-two-nodes) | 15 min plus queue time | at most 85 SBU |
+| [9. GPU moves](#9-gpu-moves) | 10 min plus queue time | at most 128 SBU |
 
-Links use whole nodes, and a `rome` node costs 128 SBU per hour.
+Links use whole nodes. A `rome` node costs 128 SBU per hour, and an H100 node
+(part 9) 768.
 
 **What has been tested.** The install (part 1) and the main steps of parts 3
 to 7 have run on Snellius: dry run, submit, a run that continues in a second
@@ -24,9 +26,9 @@ link and finishes, status and `wait-jobs.sh` from a laptop, stop and resume.
 The rest of parts 3 to 7, such as "More steps", was rehearsed on a laptop with
 real infretis, HyperQueue and LAMMPS, and stand-ins for Slurm and ssh. The
 sample output comes from that rehearsal, so your job numbers, node names and
-step counts will differ. The two-node run of part 8 has finished its 20 steps
-on Snellius, in about 6 minutes, from initial paths prepared elsewhere; the
-preparation job (part 2) has not run there yet.
+step counts will differ. The two-node run of part 8 and the GPU run of part 9
+have each finished their 20 steps on Snellius, in about 6 minutes, from initial
+paths prepared elsewhere; the preparation job (part 2) has not run there yet.
 
 **For trying things out, not for results.** With more than one infretis
 worker, restarts are not exact yet. The box at the top of
@@ -203,7 +205,7 @@ gutsrun-infretis submit --check --site snelius
 ```
 
 ```
-gutsrun-infretis: no site 'snelius'; known: das6, snellius (a new one starts as a copy of sites/template.toml)
+gutsrun-infretis: no site 'snelius'; known: das6, snellius, snellius-h100 (a new one starts as a copy of sites/template.toml)
 ```
 
 A misspelt key in `gutsrun.toml` is refused as well, with the list of known
@@ -446,9 +448,38 @@ thousand atoms, this system is far too small to gain from 256 cores.
 
 ## 9. GPU moves
 
-Not part of this demo yet: Snellius's GPU nodes need a site file of their own.
-The settings exist (`gpus_per_task`, `mdrun_flags`; see the
-[README](README.md#settings)) and have been used on DAS-6.
+Snellius's H100 nodes have a site file of their own, `sites/snellius-h100.toml`,
+with their partition, cores and the CUDA build of GROMACS. Part 8 used its run
+directory, so start from the prepared one again, with the same edits:
+
+```bash
+cp -r ~/guts-demo/puckering-prep/ready ~/guts-demo/puckering-gpu
+cd ~/guts-demo/puckering-gpu
+mv load_copy load
+sed -i 's/^steps = .*/steps = 20/; s/^workers = .*/workers = 1/' infretis.toml
+sed -i '/^wmdrun = \[/,/^\]/d' infretis.toml
+cat > gutsrun.toml <<'EOF'
+site = "snellius-h100"
+time = "00:10:00"
+links = 1
+cores_per_task = 16
+gpus_per_task = 1          # one GPU for each move
+mdrun_flags = "-nb gpu"    # mdrun stops if it cannot use a GPU
+EOF
+gutsrun-infretis submit --check
+```
+
+```
+nodes per link: 1 (derived: 1 workers, 4 moves of 16 cores per node of 64)
+mdrun per move: gmx mdrun -ntmpi 1 -ntomp 16 -nb gpu (gmx from infretis.toml, mdrun_flags from gutsrun.toml)
+```
+
+Then `gutsrun-infretis submit`, as before. Because of `-nb gpu`, a run that
+finishes has used the GPU. GPU nodes can have a longer queue:
+`squeue --me --start` shows Slurm's estimate, if it has one.
+
+Links use whole nodes, so a single worker pays for all four GPUs; four workers
+would use them all. As in part 8, this system is too small to gain.
 
 ## Your own simulation
 

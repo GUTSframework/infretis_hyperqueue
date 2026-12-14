@@ -123,6 +123,9 @@ its admins.
   one HQ multi-node task inside a gutsrun link, started with `srun
   --overlap --mem=0 --nodefile=$HQ_NODE_FILE` from the task
   (`bench/multinode.py`, 2026-12-04).
+- On the GPU partitions, sbatch adds `--gpus-per-node=4` to an
+  `--exclusive` job that asks for no GPUs. The HQ worker on an H100 node
+  then finds 64 CPUs and 4 GPUs (2026-12-14).
 
 ## Examples (infentory, local clone `0640581`)
 

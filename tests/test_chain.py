@@ -190,7 +190,7 @@ def test_template_lists_every_site_key():
     assert data == {table: {key: data[table][key] for key in keys}
                     for table, keys in SITE_KEYS.items()}
     assert [set(keys) for keys in engines.values()] == [set(ENGINE_KEYS)]
-    for name in ["template", "das6", "snellius"]:
+    for name in ["template", "das6", "snellius", "snellius-h100"]:
         Site(REPO, name)
 
 
